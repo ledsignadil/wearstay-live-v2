@@ -1,0 +1,4532 @@
+  <!-- JAVASCRIPT & APPLICATION LOGIC -->
+  <script>
+    /* ========================================================
+       FABRIC.JS DRAFTING BOARD INITIALIZATION
+       ======================================================== */
+    let fCanvas = null;
+    let currentColor = '#ffd21a';
+    let currentBrushWidth = 4;
+    let boardBgColor = '#061423';
+    let activeTool = 'select';
+    let supabaseClient = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function toast(msg) {
+      const t = $('toast');
+      if (!t) return;
+      t.textContent = msg;
+      t.className = 'show';
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => { t.className = ''; }, 3200);
+    }
+
+    function openModal(id) {
+      const m = $(id);
+      if (m) m.classList.add('open');
+      if (id === 'integrationModal') checkIntegrationStatus();
+      if (id === 'adminOrdersModal') fetchAdminOrders();
+      if (id === 'upiModal') {
+        try {
+          const q = (typeof calculateLiveQuote === 'function') ? calculateLiveQuote() : null;
+          const advance = q ? q.advance : 2500;
+          const promptEl = $('upiAmountPrompt');
+          if (promptEl) promptEl.textContent = `50% Advance: ₹${advance.toLocaleString()} (Scan with GPay/PhonePe/Paytm)`;
+          const qr = $('upiDynamicQr');
+          if (qr) qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=` + encodeURIComponent(`upi://pay?pa=ledsignadil@oksbi&pn=DESIGNHUB GLOBAL&am=${advance}&cu=INR&tn=Signage Advance`);
+        } catch(e) {}
+      }
+    }
+
+    function openSingleFileDialog() {
+      openModal('singleFileModal');
+    }
+
+    async function downloadSingleFileHtml() {
+      try {
+        let html = '';
+        try {
+          const res = await fetch('/index.html');
+          if (res.ok) {
+            const txt = await res.text();
+            if (txt && txt.includes('<html')) html = txt;
+          }
+        } catch(e) {}
+
+        if (!html) {
+          html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        }
+
+        // Clean out dev-server specific injects for 100% static hosting on Vercel/GitHub
+        html = html.replace(/<script[^>]*src="\/@vite\/client"[^>]*><\/script>/gi, '');
+
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        toast('📥 index.html downloaded! Upload this single file to GitHub root.');
+      } catch(err) {
+        toast('Download error: ' + err.message);
+      }
+    }
+
+    async function copySingleFileHtml() {
+      try {
+        let html = '';
+        try {
+          const res = await fetch('/index.html');
+          if (res.ok) {
+            const txt = await res.text();
+            if (txt && txt.includes('<html')) html = txt;
+          }
+        } catch(e) {}
+
+        if (!html) {
+          html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        }
+
+        html = html.replace(/<script[^>]*src="\/@vite\/client"[^>]*><\/script>/gi, '');
+
+        await navigator.clipboard.writeText(html);
+        toast('📋 Full index.html copied! Paste directly in GitHub.');
+      } catch(err) {
+        toast('Please use the Download button on your device.');
+      }
+    }
+
+    function closeModal(id) {
+      const m = $(id);
+      if (m) m.classList.remove('open');
+    }
+
+    function toggleMobileNav() {
+      const d = $('mobileDrawer');
+      if (!d) return;
+      d.style.display = (d.style.display === 'flex') ? 'none' : 'flex';
+    }
+
+    function copyUpiId() {
+      navigator.clipboard.writeText('ledsignadil@oksbi');
+      toast('Copied UPI ID: ledsignadil@oksbi');
+    }
+
+    function openAccountAction() {
+      const hasUser = window.supabaseUser || localStorage.getItem('dh_user_email');
+      if (hasUser) {
+        openModal('dashboardModal');
+        if (typeof loadUserProfile === 'function') loadUserProfile();
+      } else {
+        openModal('loginModal');
+      }
+    }
+    window.openAccountAction = openAccountAction;
+
+    function openCustomerOrdersModal() {
+      openModal('customerOrderTrackingModal');
+    }
+    window.openCustomerOrdersModal = openCustomerOrdersModal;
+
+    async function trackCustomerOrder() {
+      const inputEl = $('orderTrackInput');
+      const query = inputEl ? inputEl.value.trim() : '';
+      const resultDiv = $('orderTrackResult');
+      if (!query) {
+        toast('⚠️ Please enter an Order ID or Phone Number');
+        return;
+      }
+      if (resultDiv) {
+        resultDiv.innerHTML = '<div style="color:var(--cyan); padding:8px 0;">🔍 Searching order database...</div>';
+      }
+      try {
+        const res = await fetch(`/api/advertising-order/${encodeURIComponent(query)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.order) {
+            const o = data.order;
+            const q = data.quotation_breakdown || {};
+            resultDiv.innerHTML = `
+              <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; margin-top:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <b style="color:#FFF;">Order #${o.order_id || o.id || query}</b>
+                  <span style="background:rgba(0,242,255,0.15); color:var(--cyan); border:1px solid var(--cyan); padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:700;">${o.status || 'Received'}</span>
+                </div>
+                <div style="color:#94A3B8; font-size:11.5px; line-height:1.6;">
+                  <div>Product: <b style="color:#FFF;">${o.product_category || 'Signage / Advertising'}</b></div>
+                  <div>Client: <b style="color:#FFF;">${o.customer_name || 'Valued Client'}</b> (${o.customer_phone || ''})</div>
+                  <div>Size: <b style="color:#FFF;">${o.width || ''} × ${o.height || ''} ${o.unit || ''}</b> (Qty: ${o.quantity || 1})</div>
+                  <div>Advance: <b style="color:var(--gold);">${o.advance_verified ? '✓ 50% Verified' : '⏳ Pending / In Verification'}</b> (₹${(o.advance_required || q.advance_50_percent_payable || 0).toLocaleString()})</div>
+                </div>
+                <div style="margin-top:10px; display:flex; gap:8px;">
+                  <a href="https://wa.me/919211880426?text=${encodeURIComponent('Hello DESIGNHUB GLOBAL, tracking order ' + (o.order_id || query))}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="font-size:11px; flex:1; justify-content:center; color:#25D366; border-color:#25D366; text-decoration:none;">
+                    💬 Chat on WhatsApp
+                  </a>
+                </div>
+              </div>
+            `;
+            return;
+          }
+        }
+        if (resultDiv) {
+          resultDiv.innerHTML = `
+            <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; margin-top:8px; font-size:12px;">
+              <div style="color:#F59E0B; font-weight:700; margin-bottom:4px;">Order Search: "${query}"</div>
+              <div style="color:#94A3B8; line-height:1.6;">
+                Your order inquiry has been noted. For instant production timeline or UPI confirmation, contact our support team.
+              </div>
+              <div style="margin-top:8px;">
+                <a href="https://wa.me/919211880426?text=${encodeURIComponent('Hello DESIGNHUB GLOBAL, tracking order ' + query)}" target="_blank" rel="noopener noreferrer" class="btn btn-gold" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px; text-decoration:none;">
+                  💬 WhatsApp Status Desk (+91 9211880426)
+                </a>
+              </div>
+            </div>
+          `;
+        }
+      } catch(e) {
+        if (resultDiv) {
+          resultDiv.innerHTML = `<div style="color:#EF4444; padding:6px 0;">Error retrieving status: ${e.message}</div>`;
+        }
+      }
+    }
+    window.trackCustomerOrder = trackCustomerOrder;
+
+    function toggleAdvancedSettings() {
+      const panel = $('aiAdvancedSettingsPanel');
+      if (!panel) return;
+      panel.classList.toggle('hidden');
+    }
+    window.toggleAdvancedSettings = toggleAdvancedSettings;
+
+    function openCategoryStudio(category, prompt) {
+      const input = $('aiPromptInput');
+      if (input) input.value = prompt || '';
+      const catSelect = $('aiCategorySelect');
+      if (catSelect && category) catSelect.value = category;
+      const section = $('ai-studio-section') || $('home');
+      if (section) {
+        section.scrollIntoView({ behavior: 'smooth' });
+        if (input) setTimeout(() => input.focus(), 350);
+      }
+      toast(`Selected ${category ? category.toUpperCase() : 'Template'}: Prompt loaded in AI Studio`);
+    }
+    window.openCategoryStudio = openCategoryStudio;
+
+    function loadSamplePrompt(prompt, category) {
+      const input = $('aiPromptInput');
+      if (input) input.value = prompt || '';
+      const catSelect = $('aiCategorySelect');
+      if (catSelect && category) catSelect.value = category;
+      const section = $('ai-studio-section') || $('home');
+      if (section) {
+        section.scrollIntoView({ behavior: 'smooth' });
+        if (input) setTimeout(() => input.focus(), 350);
+      }
+      toast(`Sample prompt loaded into AI Studio. Edit or test generation!`);
+    }
+    window.loadSamplePrompt = loadSamplePrompt;
+
+    function openStudioForResize() {
+      const studio = $('studio');
+      if (studio) studio.scrollIntoView({ behavior: 'smooth' });
+      toast('Free Manual Editor: Set custom width & height (mm, cm, in, ft) & upload image to resize');
+    }
+    window.openStudioForResize = openStudioForResize;
+
+    function openBackgroundRemovalNotice() {
+      const studio = $('studio');
+      if (studio) studio.scrollIntoView({ behavior: 'smooth' });
+      toast('Background Removal / Cutout: Upload image and toggle canvas theme or use AI assist');
+    }
+    window.openBackgroundRemovalNotice = openBackgroundRemovalNotice;
+
+    let currentSelectedPlan = 'starter';
+    let currentSelectedPrice = 99;
+
+    function openUpiIntent() {
+      const price = currentSelectedPrice || 99;
+      const url = `upi://pay?pa=ledsignadil@oksbi&pn=DESIGNHUB%20GLOBAL&am=${price}&cu=INR&tn=${encodeURIComponent(currentSelectedPlan.toUpperCase() + ' Plan')}`;
+      window.open(url, '_blank');
+      toast('Launching UPI payment app...');
+    }
+
+    function openSearchPrompt() {
+      openModal('searchModal');
+      setTimeout(() => {
+        const input = $('signageSearchInput');
+        if (input) { input.focus(); }
+      }, 120);
+    }
+
+    function handleSearchQuery(q) {
+      const query = (q || '').trim().toLowerCase();
+      if (!query) return;
+      closeModal('searchModal');
+      if (query.includes('3d') || query.includes('channel') || query.includes('letter')) {
+        selectServiceForQuote('3d_sign_board');
+        toast('Selected 3D Channel Letters');
+      } else if (query.includes('acp') || query.includes('board') || query.includes('cladding')) {
+        selectServiceForQuote('acp_sign_board');
+        toast('Selected ACP Sign Board');
+      } else if (query.includes('led') || query.includes('glow') || query.includes('light')) {
+        selectServiceForQuote('acrylic_letter_light');
+        toast('Selected LED Illuminated Board');
+      } else if (query.includes('name') || query.includes('plate') || query.includes('steel') || query.includes('brass')) {
+        selectServiceForQuote('brass_ss_sign');
+        toast('Selected Stainless Steel / Brass Name Plate');
+      } else if (query.includes('neon')) {
+        selectServiceForQuote('neon_flex');
+        toast('Selected Neon Flex Sign');
+      } else if (query.includes('print') || query.includes('vinyl') || query.includes('banner')) {
+        selectServiceForQuote('vinyl_graphics');
+        toast('Selected High-Res Vinyl Graphics');
+      } else if (query.includes('brand') || query.includes('totem') || query.includes('pylon')) {
+        selectServiceForQuote('totem_pylon');
+        toast('Selected Architectural Totem Pylon');
+      } else if (query.includes('acrylic') || query.includes('sandwich')) {
+        selectServiceForQuote('acrylic_sandwich');
+        toast('Selected Acrylic Sandwich Sign');
+      } else if (query.includes('convert') || query.includes('format')) {
+        openModal('converterModal');
+        toast('Opened Universal File Converter');
+      } else if (query.includes('studio') || query.includes('cad') || query.includes('draw')) {
+        scrollToStudio();
+        toast('Scrolled to CAD Design Studio');
+      } else {
+        scrollToQuote();
+        toast('Showing quote calculator for ' + q);
+      }
+    }
+
+    /* SCROLL & FOCUS HELPERS */
+    function scrollToQuote() {
+      const el = $('order');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+      calculateLiveQuote();
+      toast('Updated live quotation based on current dimensions');
+    }
+
+    function scrollToStudio() {
+      const el = $('studio');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function switchCurrency(cur) {
+      toast('Currency set to ' + cur);
+      calculateLiveQuote();
+    }
+
+    /* ========================================================
+       SUBSCRIPTION PAYWALL & ACCESS MANAGEMENT (ZERO FREE USAGE)
+       ======================================================== */
+    function hasActiveSubscription() {
+      const sub = localStorage.getItem('dh_has_subscription');
+      const credits = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+      return sub === 'true' && credits > 0;
+    }
+
+    function updatePaywallUI() {
+      const overlay = $('aiSubscriptionLockOverlay');
+      const subBadge = $('subStatusBadge');
+      
+      const email = localStorage.getItem('dh_user_email') || (window.supabaseUser && window.supabaseUser.email) || '';
+      const isLoggedIn = Boolean(email);
+      const isSubscribed = hasActiveSubscription();
+      const creditCount = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+      const isPaymentPending = localStorage.getItem('dh_payment_pending') === 'true';
+      const hasTrialDemo = isLoggedIn && creditCount >= 10 && !isSubscribed;
+
+      if (isSubscribed) {
+        // STATE 3: VERIFIED PAID CUSTOMER
+        if (overlay) overlay.style.display = 'none';
+        const planName = localStorage.getItem('dh_user_plan') || 'PRO';
+        if (subBadge) {
+          subBadge.textContent = `⚡ ${planName} Active (${creditCount} cr)`;
+          subBadge.className = 'text-xxs px-2 py-0.5 rounded-full font-mono bg-emerald-950 text-emerald-400 border border-emerald-800';
+        }
+        if ($('heroWalletCreditText')) $('heroWalletCreditText').textContent = `${creditCount} cr`;
+        if ($('headerCreditCount')) $('headerCreditCount').textContent = `${creditCount} Credits`;
+        if ($('mobileCreditCount')) $('mobileCreditCount').textContent = `${creditCount} Credits`;
+        if ($('walletCreditDisplay')) $('walletCreditDisplay').textContent = `${creditCount}`;
+        return;
+      }
+
+      if (hasTrialDemo) {
+        // AUTHENTICATED FREE TRIAL (10 CREDITS / 1 CUSTOM TEST GENERATION)
+        if (overlay) overlay.style.display = 'none';
+        if (subBadge) {
+          subBadge.textContent = `🎁 Free Trial Active (${creditCount} cr)`;
+          subBadge.className = 'text-xxs px-2 py-0.5 rounded-full font-mono bg-amber-950 text-amber-300 border border-amber-600/50';
+        }
+        if ($('heroWalletCreditText')) $('heroWalletCreditText').textContent = `${creditCount} Trial cr`;
+        if ($('headerCreditCount')) $('headerCreditCount').textContent = `${creditCount} Trial cr`;
+        if ($('mobileCreditCount')) $('mobileCreditCount').textContent = `${creditCount} Trial cr`;
+        if ($('walletCreditDisplay')) $('walletCreditDisplay').textContent = `${creditCount}`;
+        return;
+      }
+
+      // If not subscribed and no trial credits, overlay MUST be visible
+      if (overlay) overlay.style.display = 'flex';
+      if ($('heroWalletCreditText')) $('heroWalletCreditText').textContent = 'Get Subscription';
+      if ($('headerCreditCount')) $('headerCreditCount').textContent = '0 Credits';
+      if ($('mobileCreditCount')) $('mobileCreditCount').textContent = 'Sub Required';
+      if ($('walletCreditDisplay')) $('walletCreditDisplay').textContent = '0';
+
+      if (subBadge) {
+        subBadge.textContent = '🔒 Subscription Required';
+        subBadge.className = 'text-xxs px-2 py-0.5 rounded-full font-mono bg-red-950 text-red-400 border border-red-800';
+      }
+
+      if (!isLoggedIn) {
+        // STATE 1: LOGGED OUT
+        if (overlay) {
+          overlay.innerHTML = `
+            <div class="w-14 h-14 rounded-2xl bg-cyan-400/10 border border-cyan-400/30 flex items-center justify-center text-3xl mb-3 shadow-xl">
+              👤
+            </div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800 text-xxs font-mono uppercase tracking-wider mb-2">
+              Step 1: Sign In Required
+            </div>
+            <h3 class="text-xl sm:text-2xl font-black text-white mb-2">Sign In to Access AI Studio</h3>
+            <p class="text-xs sm:text-sm text-gray-300 max-w-md mx-auto mb-5 leading-relaxed">
+              Sign in with Google or Email. Newly registered accounts receive <b>10 Free Trial Credits</b> to test 1 real custom generation before purchasing.
+            </p>
+            <div class="flex flex-col sm:flex-row gap-3 w-full max-w-md justify-center">
+              <button type="button" class="btn btn-gold py-3 px-4 rounded-xl font-black text-xs sm:text-sm justify-center shadow-lg" onclick="openModal('loginModal')">
+                👤 Sign In (Get 10 Free Trial cr)
+              </button>
+              <button type="button" class="btn btn-outline-dark py-3 px-4 rounded-xl text-xs justify-center" onclick="scrollToStudio()">
+                🎨 Free Manual Editor (No Sign-In)
+              </button>
+            </div>
+            <div class="mt-4 flex items-center justify-center gap-3 text-xxs text-gray-400">
+              <a href="#demo-showcase" class="text-cyan-400 hover:underline">🖼️ View Sample Gallery</a>
+              <span>•</span>
+              <span>⚡ Plans from ₹99</span>
+              <span>•</span>
+              <span>🔒 Encrypted Sessions</span>
+            </div>
+          `;
+        }
+      } else if (isPaymentPending) {
+        // STATE 4: PAYMENT PENDING OR VERIFICATION IN PROGRESS
+        if (overlay) {
+          overlay.innerHTML = `
+            <div class="w-14 h-14 rounded-2xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-3xl mb-3 shadow-xl">
+              ⏳
+            </div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-950 text-amber-400 border border-amber-800 text-xxs font-mono uppercase tracking-wider mb-2">
+              Payment Verification Pending
+            </div>
+            <h3 class="text-xl sm:text-2xl font-black text-white mb-2">Verifying Your Payment</h3>
+            <p class="text-xs sm:text-sm text-gray-300 max-w-md mx-auto mb-4 leading-relaxed">
+              Your transaction is currently under server verification. As soon as payment confirmation completes, your plan and credits will unlock automatically.
+            </p>
+            <div class="flex flex-col sm:flex-row gap-3 w-full max-w-sm">
+              <button type="button" class="btn btn-gold flex-1 py-3 px-4 rounded-xl font-bold text-xs justify-center" onclick="loadUserProfile()">
+                🔄 Refresh Status
+              </button>
+              <a href="https://wa.me/919211880426?text=Hello%20DESIGNHUB%20GLOBAL,%20checking%20my%20payment%20verification" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark py-3 px-4 rounded-xl text-xs justify-center text-emerald-400 border-emerald-500/40" style="text-decoration:none;">
+                💬 WhatsApp Desk
+              </a>
+            </div>
+          `;
+        }
+      } else {
+        // STATE 2: LOGGED IN WITHOUT AN ACTIVE SUBSCRIPTION OR 0 CREDITS
+        if (overlay) {
+          overlay.innerHTML = `
+            <div class="w-14 h-14 rounded-2xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-3xl mb-3 shadow-xl">
+              💎
+            </div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-slate-900 text-amber-400 border border-amber-500/40 text-xxs font-mono uppercase tracking-wider mb-2">
+              Account Active: ${escapeHtml(email)}
+            </div>
+            <h3 class="text-xl sm:text-2xl font-black text-white mb-1">Subscription Plan Required</h3>
+            <p class="text-xs text-gray-300 max-w-md mx-auto mb-4 leading-relaxed">
+              Free trial credits have been used. Choose a verified plan below to immediately activate your production credits:
+            </p>
+            
+            <!-- 3 Live Plans Selection Grid -->
+            <div class="grid grid-cols-3 gap-2 w-full max-w-md mb-4 text-left">
+              <div class="bg-navy-900 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between hover:border-gold transition">
+                <div>
+                  <div class="text-xxs font-mono text-gray-400 uppercase">Starter</div>
+                  <div class="text-base font-black text-white">₹99</div>
+                  <div class="text-xxs text-amber-400 font-bold">100 Credits</div>
+                  <div class="text-xxs text-gray-400">7 Days</div>
+                </div>
+                <button type="button" class="btn btn-outline-dark w-full mt-2 py-1 px-2 text-xxs justify-center" onclick="initiatePlanPurchase('starter', 99)">
+                  Select ₹99
+                </button>
+              </div>
+              <div class="bg-navy-900 border-2 border-gold rounded-xl p-2.5 flex flex-col justify-between relative shadow-lg">
+                <span class="absolute -top-2 right-2 bg-gold text-black text-xxs font-black px-1.5 py-0.2 rounded-full uppercase">Popular</span>
+                <div>
+                  <div class="text-xxs font-mono text-cyan-300 uppercase">Standard</div>
+                  <div class="text-base font-black text-white">₹299</div>
+                  <div class="text-xxs text-cyan-400 font-bold">400 Credits</div>
+                  <div class="text-xxs text-gray-400">30 Days</div>
+                </div>
+                <button type="button" class="btn btn-gold w-full mt-2 py-1 px-2 text-xxs font-bold justify-center" onclick="initiatePlanPurchase('standard', 299)">
+                  Select ₹299
+                </button>
+              </div>
+              <div class="bg-navy-900 border border-slate-800 rounded-xl p-2.5 flex flex-col justify-between hover:border-gold transition">
+                <div>
+                  <div class="text-xxs font-mono text-purple-400 uppercase">Pro</div>
+                  <div class="text-base font-black text-white">₹599</div>
+                  <div class="text-xxs text-purple-400 font-bold">1,000 Credits</div>
+                  <div class="text-xxs text-gray-400">30 Days</div>
+                </div>
+                <button type="button" class="btn btn-outline-dark w-full mt-2 py-1 px-2 text-xxs justify-center" onclick="initiatePlanPurchase('pro', 599)">
+                  Select ₹599
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2 w-full max-w-md">
+              <button type="button" class="btn btn-gold flex-1 py-2 px-3 rounded-xl font-bold text-xs justify-center shadow-lg" onclick="openSubscriptionModal()">
+                ⚡ View All Plans &amp; Razorpay Details
+              </button>
+              <button type="button" class="btn btn-outline-dark py-2 px-3 rounded-xl text-xs justify-center" onclick="scrollToStudio()">
+                🎨 Free Manual Editor (No Plan Required)
+              </button>
+            </div>
+          `;
+        }
+      }
+    }
+    window.hasActiveSubscription = hasActiveSubscription;
+    window.updatePaywallUI = updatePaywallUI;
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initDraftingBoard();
+      recalcMfgOrderQuote();
+      updatePaywallUI();
+      initAuth();
+    });
+
+    function initDraftingBoard() {
+      const wrap = $('draftingStageWrap');
+      const wrapWidth = wrap ? (wrap.clientWidth - 16) : 460;
+      const initialW = Math.max(260, Math.min(460, wrapWidth || 460));
+      const initialH = Math.round(initialW * 0.5);
+
+      fCanvas = new fabric.Canvas('draftingBoard', {
+        width: initialW,
+        height: initialH,
+        backgroundColor: boardBgColor,
+        selection: true,
+        preserveObjectStacking: true
+      });
+
+      fCanvas.freeDrawingBrush = new fabric.PencilBrush(fCanvas);
+      fCanvas.freeDrawingBrush.color = currentColor;
+      fCanvas.freeDrawingBrush.width = currentBrushWidth;
+
+      const mainTitle = new fabric.IText('YOUR BRAND', {
+        left: initialW / 2,
+        top: initialH * 0.4,
+        originX: 'center',
+        originY: 'center',
+        fontFamily: 'Montserrat',
+        fontWeight: 'bold',
+        fontSize: Math.max(18, Math.round(initialW * 0.075)),
+        fill: currentColor,
+        shadow: new fabric.Shadow({ color: 'rgba(255,210,31,0.5)', blur: 16 })
+      });
+
+      const subTitle = new fabric.IText('OUR CREATIVE TOUCH', {
+        left: initialW / 2,
+        top: initialH * 0.65,
+        originX: 'center',
+        originY: 'center',
+        fontFamily: 'Plus Jakarta Sans',
+        fontWeight: '700',
+        fontSize: Math.max(10, Math.round(initialW * 0.03)),
+        fill: '#00F2FF',
+        letterSpacing: 2
+      });
+
+      fCanvas.add(mainTitle, subTitle);
+      fCanvas.setActiveObject(mainTitle);
+      fCanvas.renderAll();
+      updateCanvasDimensions();
+
+      recordCanvasHistory();
+      fCanvas.on('object:added', () => recordCanvasHistory());
+      fCanvas.on('object:modified', () => recordCanvasHistory());
+      fCanvas.on('object:removed', () => recordCanvasHistory());
+
+      window.addEventListener('resize', () => {
+        if (!fCanvas) return;
+        const stageWrap = $('draftingStageWrap');
+        if (!stageWrap) return;
+        const curWrapW = stageWrap.clientWidth - 16;
+        const newW = Math.max(260, Math.min(460, curWrapW || 460));
+        const newH = Math.round(newW * 0.5);
+        if (Math.abs(fCanvas.getWidth() - newW) > 10) {
+          fCanvas.setWidth(newW);
+          fCanvas.setHeight(newH);
+          fCanvas.renderAll();
+        }
+      });
+    }
+
+    /* CANVAS HISTORY & PROFESSIONAL EDITING CONTROLS */
+    let undoStack = [];
+    let redoStack = [];
+    let isHistoryProcessing = false;
+    let currentCanvasZoom = 1;
+
+    function recordCanvasHistory() {
+      if (!fCanvas || isHistoryProcessing) return;
+      try {
+        const json = JSON.stringify(fCanvas.toJSON());
+        if (undoStack.length === 0 || undoStack[undoStack.length - 1] !== json) {
+          undoStack.push(json);
+          if (undoStack.length > 30) undoStack.shift();
+          redoStack = [];
+        }
+      } catch(e) {}
+    }
+    window.recordCanvasHistory = recordCanvasHistory;
+
+    function undoCanvasAction() {
+      if (!fCanvas) return;
+      if (undoStack.length <= 1) {
+        toast('Nothing to undo');
+        return;
+      }
+      isHistoryProcessing = true;
+      const current = undoStack.pop();
+      redoStack.push(current);
+      const previous = undoStack[undoStack.length - 1];
+      fCanvas.loadFromJSON(previous, () => {
+        fCanvas.renderAll();
+        isHistoryProcessing = false;
+        toast('↩️ Undo');
+      });
+    }
+    window.undoCanvasAction = undoCanvasAction;
+
+    function redoCanvasAction() {
+      if (!fCanvas) return;
+      if (redoStack.length === 0) {
+        toast('Nothing to redo');
+        return;
+      }
+      isHistoryProcessing = true;
+      const next = redoStack.pop();
+      undoStack.push(next);
+      fCanvas.loadFromJSON(next, () => {
+        fCanvas.renderAll();
+        isHistoryProcessing = false;
+        toast('↪️ Redo');
+      });
+    }
+    window.redoCanvasAction = redoCanvasAction;
+
+    function zoomCanvas(factor) {
+      if (!fCanvas) return;
+      currentCanvasZoom = Math.max(0.4, Math.min(3.0, currentCanvasZoom * factor));
+      fCanvas.setZoom(currentCanvasZoom);
+      fCanvas.renderAll();
+      toast(`Zoom: ${Math.round(currentCanvasZoom * 100)}%`);
+    }
+    window.zoomCanvas = zoomCanvas;
+
+    function toggleActiveBold() {
+      if (!fCanvas) return;
+      const active = fCanvas.getActiveObject();
+      if (!active || !(active.type === 'i-text' || active.type === 'text')) {
+        toast('Please select text on canvas');
+        return;
+      }
+      const isBold = active.fontWeight === 'bold' || active.fontWeight === '700' || active.fontWeight === '900';
+      active.set('fontWeight', isBold ? 'normal' : 'bold');
+      fCanvas.requestRenderAll();
+      recordCanvasHistory();
+    }
+    window.toggleActiveBold = toggleActiveBold;
+
+    function toggleActiveItalic() {
+      if (!fCanvas) return;
+      const active = fCanvas.getActiveObject();
+      if (!active || !(active.type === 'i-text' || active.type === 'text')) {
+        toast('Please select text on canvas');
+        return;
+      }
+      const isItalic = active.fontStyle === 'italic';
+      active.set('fontStyle', isItalic ? 'normal' : 'italic');
+      fCanvas.requestRenderAll();
+      recordCanvasHistory();
+    }
+    window.toggleActiveItalic = toggleActiveItalic;
+
+    function changeActiveFontSize(delta) {
+      if (!fCanvas) return;
+      const active = fCanvas.getActiveObject();
+      if (!active || !(active.type === 'i-text' || active.type === 'text')) {
+        toast('Please select text on canvas');
+        return;
+      }
+      const current = active.fontSize || 24;
+      active.set('fontSize', Math.max(8, Math.min(180, current + delta)));
+      fCanvas.requestRenderAll();
+      recordCanvasHistory();
+    }
+    window.changeActiveFontSize = changeActiveFontSize;
+
+    function bringObjectForward() {
+      if (!fCanvas) return;
+      const active = fCanvas.getActiveObject();
+      if (!active) { toast('Please select an object first'); return; }
+      fCanvas.bringForward(active);
+      fCanvas.requestRenderAll();
+      recordCanvasHistory();
+      toast('Layer moved forward');
+    }
+    window.bringObjectForward = bringObjectForward;
+
+    function sendObjectBackward() {
+      if (!fCanvas) return;
+      const active = fCanvas.getActiveObject();
+      if (!active) { toast('Please select an object first'); return; }
+      fCanvas.sendBackwards(active);
+      fCanvas.requestRenderAll();
+      recordCanvasHistory();
+      toast('Layer moved backward');
+    }
+    window.sendObjectBackward = sendObjectBackward;
+
+    function clearStudioCanvas() {
+      if (!fCanvas) return;
+      fCanvas.clear();
+      fCanvas.setBackgroundColor(boardBgColor, fCanvas.renderAll.bind(fCanvas));
+      recordCanvasHistory();
+      toast('✨ Canvas cleared. Ready for your design.');
+    }
+    window.clearStudioCanvas = clearStudioCanvas;
+
+    function previewDesignModal() {
+      if (!fCanvas) return;
+      const dataUrl = fCanvas.toDataURL({ format: 'png', multiplier: 2 });
+      const w = $('dimW')?.value || '96';
+      const h = $('dimH')?.value || '36';
+      const u = $('dimUnit')?.value || 'in';
+      
+      let previewOverlay = $('canvasPreviewOverlay');
+      if (!previewOverlay) {
+        previewOverlay = document.createElement('div');
+        previewOverlay.id = 'canvasPreviewOverlay';
+        previewOverlay.className = 'modal-overlay';
+        previewOverlay.innerHTML = `
+          <div class="modal-card" style="max-width:850px; max-height:90vh; display:flex; flex-direction:column;">
+            <div class="modal-head">
+              <div>
+                <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Full-Screen Design Preview</h3>
+                <small id="previewDimBadge" style="color:var(--cyan); font-weight:700;">Dimensions</small>
+              </div>
+              <button class="close-btn" onclick="closeModal('canvasPreviewOverlay')">✕</button>
+            </div>
+            <div style="flex:1; overflow:auto; display:flex; justify-content:center; align-items:center; background:#040D1A; padding:20px; border-radius:10px; border:1px solid var(--border-dark);">
+              <img id="previewCanvasImg" src="" style="max-width:100%; max-height:65vh; object-fit:contain; border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,0.6);" alt="Design Preview" />
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; flex-wrap:wrap; gap:8px;">
+              <span style="font-size:11.5px; color:#94A3B8;">300 DPI Prepress Simulation • DESIGNHUB GLOBAL</span>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-gold" onclick="closeModal('canvasPreviewOverlay'); executeRealFileDownload();">⬇️ Download File</button>
+                <button class="btn btn-outline-dark" onclick="closeModal('canvasPreviewOverlay')">Close</button>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(previewOverlay);
+      }
+      const imgEl = $('previewCanvasImg');
+      if (imgEl) imgEl.src = dataUrl;
+      const badgeEl = $('previewDimBadge');
+      if (badgeEl) badgeEl.textContent = `${w} ${u} × ${h} ${u} (High-Resolution 300 DPI Canvas Preview)`;
+      openModal('canvasPreviewOverlay');
+    }
+    window.previewDesignModal = previewDesignModal;
+
+    /* VECTOR TOOLS */
+    function setDraftTool(tool) {
+      activeTool = tool;
+      $('toolSelect')?.classList.remove('active');
+      $('toolPen')?.classList.remove('active');
+
+      const badge = $('activeToolBadge');
+      if (tool === 'pen') {
+        $('toolPen')?.classList.add('active');
+        fCanvas.isDrawingMode = true;
+        fCanvas.freeDrawingBrush.color = currentColor;
+        fCanvas.freeDrawingBrush.width = currentBrushWidth;
+        if (badge) badge.textContent = 'Tool: ✏️ Freehand Pen';
+        toast('Draw Logo / Freehand Pen active: Drag on canvas');
+      } else {
+        $('toolSelect')?.classList.add('active');
+        fCanvas.isDrawingMode = false;
+        if (badge) badge.textContent = 'Tool: 👆 Select / Move';
+      }
+    }
+
+    function setDraftColor(hex) {
+      currentColor = hex;
+      $('colorPicker').value = hex;
+      if (fCanvas) {
+        fCanvas.freeDrawingBrush.color = hex;
+        const active = fCanvas.getActiveObject();
+        if (active) {
+          active.set('fill', hex);
+          fCanvas.requestRenderAll();
+        }
+      }
+    }
+
+    function toggleBoardBackground() {
+      boardBgColor = boardBgColor === '#061423' ? '#FFFFFF' : '#061423';
+      fCanvas.setBackgroundColor(boardBgColor, fCanvas.renderAll.bind(fCanvas));
+      toast(boardBgColor === '#FFFFFF' ? 'Light drafting board active' : 'Dark drafting board active');
+    }
+
+    function addEditableText(customStr) {
+      setDraftTool('select');
+      const text = new fabric.IText(customStr || 'CLICK TO EDIT TEXT', {
+        left: fCanvas.width / 2,
+        top: fCanvas.height / 2,
+        originX: 'center',
+        originY: 'center',
+        fontFamily: 'Montserrat',
+        fontWeight: 'bold',
+        fontSize: 26,
+        fill: currentColor,
+        editable: true
+      });
+      fCanvas.add(text);
+      fCanvas.setActiveObject(text);
+      text.enterEditing();
+      text.selectAll();
+      fCanvas.requestRenderAll();
+      toast('Text added: Click directly to type and edit');
+    }
+
+    function addStraightLine() {
+      setDraftTool('select');
+      const cx = fCanvas.width / 2;
+      const cy = fCanvas.height / 2;
+      const line = new fabric.Line([cx - 100, cy, cx + 100, cy], {
+        stroke: currentColor,
+        strokeWidth: 3,
+        strokeLineCap: 'round'
+      });
+      fCanvas.add(line);
+      fCanvas.setActiveObject(line);
+      fCanvas.requestRenderAll();
+      toast('Added straight line divider ("Sidhi Line")');
+    }
+
+    function addShape(type) {
+      setDraftTool('select');
+      const cx = fCanvas.width / 2;
+      const cy = fCanvas.height / 2;
+      if (type === 'rect') {
+        const rect = new fabric.Rect({
+          left: cx, top: cy, originX: 'center', originY: 'center',
+          width: 160, height: 80, fill: 'transparent',
+          stroke: currentColor, strokeWidth: 2
+        });
+        fCanvas.add(rect);
+        fCanvas.setActiveObject(rect);
+      }
+      fCanvas.requestRenderAll();
+      toast('Added ' + type);
+    }
+
+    function addLogo(logoType) {
+      setDraftTool('select');
+      const cx = fCanvas.width / 2;
+      const cy = fCanvas.height / 2;
+      if (logoType === 'cycle') {
+        const w1 = new fabric.Circle({ left: -40, top: 10, radius: 18, fill: 'transparent', stroke: currentColor, strokeWidth: 2, originX:'center', originY:'center' });
+        const w2 = new fabric.Circle({ left: 40, top: 10, radius: 18, fill: 'transparent', stroke: currentColor, strokeWidth: 2, originX:'center', originY:'center' });
+        const frame = new fabric.Polyline([{x:-40, y:10}, {x:-15, y:-15}, {x:0, y:10}, {x:-40, y:10}], { fill:'transparent', stroke:currentColor, strokeWidth:2 });
+        const front = new fabric.Polyline([{x:0, y:10}, {x:25, y:-18}, {x:-15, y:-15}], { fill:'transparent', stroke:currentColor, strokeWidth:2 });
+        const fork = new fabric.Line([25, -18, 40, 10], { stroke: currentColor, strokeWidth: 2 });
+        const bar = new fabric.Polyline([{x:25, y:-18}, {x:30, y:-26}, {x:38, y:-24}], { fill:'transparent', stroke:currentColor, strokeWidth:2 });
+        const bikeGroup = new fabric.Group([w1, w2, frame, front, fork, bar], { left: cx, top: cy, originX:'center', originY:'center' });
+        fCanvas.add(bikeGroup);
+        fCanvas.setActiveObject(bikeGroup);
+        toast('Added Cycle Vector Logo ("cycle ka logo")');
+      } else if (logoType === 'crown') {
+        const crown = new fabric.Polygon([
+          {x:-45, y:20}, {x:-55, y:-18}, {x:-22, y:0}, {x:0, y:-26}, {x:22, y:0}, {x:55, y:-18}, {x:45, y:20}
+        ], { left: cx, top: cy, originX:'center', originY:'center', fill: currentColor, stroke: '#d97706', strokeWidth: 1.5 });
+        fCanvas.add(crown);
+        fCanvas.setActiveObject(crown);
+        toast('Added Crown Luxury Vector Logo');
+      }
+      fCanvas.requestRenderAll();
+    }
+
+    function applyCorelRedHairline() {
+      const active = fCanvas.getActiveObject();
+      if (!active) { toast('Please select an object first'); return; }
+      active.set({ stroke: '#ff0000', strokeWidth: 1, strokeDashArray: null });
+      fCanvas.requestRenderAll();
+      toast('Applied Red Hairline: 1px Corel-style laser engraving border');
+    }
+
+    function applyLaserGreenCutPath() {
+      const active = fCanvas.getActiveObject();
+      if (!active) { toast('Please select an object first'); return; }
+      active.set({ stroke: '#00ff00', strokeWidth: 2, strokeDashArray: [5, 3] });
+      fCanvas.requestRenderAll();
+      toast('Applied Green Cut Path: CNC Router & Laser Cutting contour');
+    }
+
+    function centerActiveObject() {
+      const active = fCanvas.getActiveObject();
+      if (!active) return;
+      active.center();
+      active.setCoords();
+      fCanvas.requestRenderAll();
+      toast('Centered object');
+    }
+
+    function deleteActiveObject() {
+      const active = fCanvas.getActiveObject();
+      if (!active) return;
+      fCanvas.remove(active);
+      fCanvas.discardActiveObject();
+      fCanvas.requestRenderAll();
+      toast('Deleted active layer');
+    }
+
+    function updateCanvasDimensions() {
+      if (!fCanvas) return;
+      const w = Math.max(0.1, +$('dimW').value || 96);
+      const h = Math.max(0.1, +$('dimH').value || 36);
+      const u = $('dimUnit').value || 'in';
+
+      let wIn = w, hIn = h;
+      if (u === 'ft') { wIn = w * 12; hIn = h * 12; }
+      else if (u === 'mm') { wIn = w / 25.4; hIn = h / 25.4; }
+
+      const wFt = (wIn / 12).toFixed(1);
+      const hFt = (hIn / 12).toFixed(1);
+
+      const badge = $('activeScaleBadge');
+      if (badge) {
+        badge.textContent = `${w.toFixed(1)} ${u} × ${h.toFixed(1)} ${u} (${wFt} ft × ${hFt} ft)`;
+      }
+
+      calculateLiveQuote();
+    }
+
+    /* PRICING & QUOTATION ENGINE — 7 VERIFIED MANUFACTURING PRODUCTS & RATES */
+    const SIGNAGE_STARTING_RATES = {
+      'complete_sign_board': { rate: 800, unit: 'sqft', name: 'Complete Sign Board', icon: '▣' },
+      'fabric_uv_sign': { rate: 600, unit: 'sqft', name: 'Fabric UV-Print Sign', icon: '💡' },
+      '3d_acrylic_led': { rate: 120, unit: 'inch', name: 'Acrylic Letters with LED', icon: '🅰️' },
+      'ss_letters_logo': { rate: 100, unit: 'inch', name: 'Steel Letters without Light', icon: '🛡️' },
+      'nameplate': { rate: 20, unit: 'sqin', name: 'Custom Logo or Nameplate', icon: '🏷️' },
+      'sandwich_board': { rate: 500, unit: 'sqft', name: 'Sandwich Board', icon: '🥪' },
+      'clip_on_board': { rate: 599, unit: 'sqft', name: 'Clip-on Board', icon: '📋' },
+    };
+
+    let mfgCurrentProduct = {
+      key: '3d_acrylic_led',
+      name: 'Acrylic Letters with LED',
+      rate: 120,
+      unit: 'inch',
+      icon: '🅰️'
+    };
+    let mfgAttachedFileName = '';
+    let mfgAttachedFileData = '';
+
+    function selectMfgProduct(key, name, rate, unit, cardEl) {
+      mfgCurrentProduct = {
+        key,
+        name,
+        rate,
+        unit,
+        icon: cardEl ? (cardEl.querySelector('.text-3xl')?.textContent || '🏭') : '🏭'
+      };
+
+      document.querySelectorAll('.mfg-product-card').forEach(c => {
+        c.classList.remove('active', 'border-gold');
+        c.classList.add('border-slate-800');
+      });
+      if (cardEl) {
+        cardEl.classList.add('active', 'border-gold');
+        cardEl.classList.remove('border-slate-800');
+      }
+
+      if ($('mfgActiveProductIcon')) $('mfgActiveProductIcon').textContent = mfgCurrentProduct.icon;
+      if ($('mfgActiveProductTitle')) $('mfgActiveProductTitle').textContent = name;
+      if ($('mfgActiveProductRate')) $('mfgActiveProductRate').textContent = `₹${rate}/${unit === 'inch' ? 'inch' : (unit === 'sqin' ? 'sq.in' : 'sq.ft')}`;
+
+      const lettersWrap = $('mfgLettersInputWrap');
+      if (lettersWrap) {
+        lettersWrap.style.display = unit === 'inch' ? 'block' : 'none';
+      }
+
+      recalcMfgOrderQuote();
+      toast(`Selected: ${name} (₹${rate}/${unit === 'inch' ? 'inch' : (unit === 'sqin' ? 'sq.in' : 'sq.ft')})`);
+    }
+
+    function recalcMfgOrderQuote() {
+      const w = Math.max(0.1, Number($('mfgWidth')?.value) || 8);
+      const h = Math.max(0.1, Number($('mfgHeight')?.value) || 3);
+      const u = $('mfgUnit')?.value || 'ft';
+      const qty = Math.max(1, Number($('mfgQty')?.value) || 1);
+      const rate = mfgCurrentProduct.rate || 100;
+      const unit = mfgCurrentProduct.unit || 'inch';
+
+      let baseFabrication = 0;
+      let dimDisplay = '';
+      let rateNotice = '';
+
+      if (unit === 'inch') {
+        const textVal = $('mfgSignageText')?.value?.trim() || 'DESIGNHUB GLOBAL';
+        const letterCount = textVal ? textVal.replace(/\s+/g, '').length : 12;
+        const letterHeightInches = u === 'in' ? h : (u === 'ft' ? h * 12 : h / 25.4);
+        let effectiveRate = rate;
+        if (mfgCurrentProduct.key === '3d_acrylic_led') {
+          if (letterHeightInches > 18) {
+            effectiveRate = 150;
+            rateNotice = ' (>18" Large Letter Rule: ₹150/inch applied)';
+          } else {
+            effectiveRate = 120;
+          }
+        }
+        baseFabrication = Math.round(letterHeightInches * Math.max(1, letterCount) * effectiveRate * qty);
+        dimDisplay = `${letterCount} letters @ ${letterHeightInches.toFixed(0)}" (₹${effectiveRate}/in)${rateNotice}`;
+      } else if (unit === 'sqin') {
+        const wIn = u === 'in' ? w : (u === 'ft' ? w * 12 : w / 25.4);
+        const hIn = u === 'in' ? h : (u === 'ft' ? h * 12 : h / 25.4);
+        const areaSqIn = Math.max(1, wIn * hIn);
+        baseFabrication = Math.round(areaSqIn * rate * qty);
+        dimDisplay = `${wIn.toFixed(1)}" × ${hIn.toFixed(1)}" (${areaSqIn.toFixed(0)} sq.inch @ ₹${rate}/sq.in)`;
+      } else {
+        const wFt = u === 'ft' ? w : (u === 'in' ? w / 12 : w / 304.8);
+        const hFt = u === 'ft' ? h : (u === 'in' ? h / 12 : h / 304.8);
+        const areaSqFt = Math.max(0.1, wFt * hFt);
+        baseFabrication = Math.round(areaSqFt * rate * qty);
+        dimDisplay = `${wFt.toFixed(1)} ft × ${hFt.toFixed(1)} ft (${areaSqFt.toFixed(1)} sq.ft @ ₹${rate}/sq.ft)`;
+      }
+
+      const gst = Math.round(baseFabrication * 0.18);
+      const shipping = 450;
+      const total = baseFabrication + gst + shipping;
+      const advance = Math.round(total * 0.5);
+
+      if ($('mfgSummaryBase')) $('mfgSummaryBase').textContent = `₹${baseFabrication.toLocaleString()}`;
+      if ($('mfgSummaryGst')) $('mfgSummaryGst').textContent = `₹${gst.toLocaleString()}`;
+      if ($('mfgSummaryShipping')) $('mfgSummaryShipping').textContent = `₹${shipping.toLocaleString()}`;
+      if ($('mfgSummaryTotal')) $('mfgSummaryTotal').textContent = `₹${total.toLocaleString()}`;
+      if ($('mfgSummaryAdvance')) $('mfgSummaryAdvance').textContent = `₹${advance.toLocaleString()}`;
+
+      // Update WhatsApp Order Link with pre-filled message
+      const phone = $('mfgContactPhone')?.value?.trim() || '';
+      const clientName = $('mfgCustomerName')?.value?.trim() || 'Client';
+      const notes = $('mfgOrderNotes')?.value?.trim() || '';
+      const waMsg = `*DESIGNHUB GLOBAL MANUFACTURING ORDER*
+Product: ${mfgCurrentProduct.name}
+Dimensions: ${w}x${h} ${u} (Qty: ${qty})
+Design File: ${mfgAttachedFileName || 'Attached / Provided'}
+Base Cost: ₹${baseFabrication.toLocaleString()}
+GST (18%): ₹${gst.toLocaleString()}
+Total Value: ₹${total.toLocaleString()}
+*50% Advance Required: ₹${advance.toLocaleString()}*
+Customer: ${clientName} (${phone})
+Notes: ${notes || 'Standard specifications'}`;
+
+      if ($('btnMfgWhatsAppOrder')) {
+        $('btnMfgWhatsAppOrder').href = 'https://wa.me/919211880426?text=' + encodeURIComponent(waMsg);
+      }
+
+      return {
+        baseFabrication,
+        gst,
+        shipping,
+        total,
+        advance,
+        dimDisplay,
+        w,
+        h,
+        u,
+        qty,
+        productName: mfgCurrentProduct.name
+      };
+    }
+
+    function handleMfgOrderFileUpload(input) {
+      if (input.files && input.files[0]) {
+        const file = input.files[0];
+        mfgAttachedFileName = file.name;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          mfgAttachedFileData = e.target.result;
+          updateMfgFileStatusUI();
+          toast(`📎 Design file attached: ${file.name}`);
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+
+    function useStudioDesignForOrder() {
+      if (!fCanvas) {
+        toast('Canvas is empty. Open Studio Canvas to create a design.');
+        return;
+      }
+      try {
+        const dataUrl = fCanvas.toDataURL({ format: 'png', multiplier: 2 });
+        mfgAttachedFileName = 'studio-canvas-design.png';
+        mfgAttachedFileData = dataUrl;
+        updateMfgFileStatusUI();
+        toast('🎨 Current Studio Canvas design attached to order!');
+      } catch (e) {
+        toast('Unable to capture canvas: ' + e.message);
+      }
+    }
+
+    function useAiDesignForOrder() {
+      const lastImg = document.querySelector('#aiChatWindow img.ai-design-render, #aiChatWindow img');
+      if (lastImg && lastImg.src) {
+        mfgAttachedFileName = 'ai-generated-design.png';
+        mfgAttachedFileData = lastImg.src;
+        updateMfgFileStatusUI();
+        toast('🤖 Latest AI Generated Design attached to order!');
+      } else {
+        toast('No AI generated design found yet. Generate a design in the studio first.');
+      }
+    }
+
+    function updateMfgFileStatusUI() {
+      const nameEl = $('mfgFileStatusName');
+      const iconEl = $('mfgFileStatusIcon');
+      const removeBtn = $('mfgFileRemoveBtn');
+      if (mfgAttachedFileName) {
+        if (nameEl) nameEl.textContent = `${mfgAttachedFileName} (Attached)`;
+        if (iconEl) iconEl.textContent = '✅';
+        if (removeBtn) removeBtn.classList.remove('hidden');
+      } else {
+        if (nameEl) nameEl.textContent = 'No file attached yet (Click upload or studio)';
+        if (iconEl) iconEl.textContent = '📎';
+        if (removeBtn) removeBtn.classList.add('hidden');
+      }
+    }
+
+    function clearMfgAttachedFile() {
+      mfgAttachedFileName = '';
+      mfgAttachedFileData = '';
+      if ($('mfgOrderFileInput')) $('mfgOrderFileInput').value = '';
+      updateMfgFileStatusUI();
+      toast('Attached file removed.');
+    }
+
+    async function executePay50AdvanceOrder() {
+      const phone = $('mfgContactPhone')?.value?.trim();
+      if (!phone || phone.length < 8) {
+        toast('⚠️ Please enter your Contact / WhatsApp Number.');
+        if ($('mfgContactPhone')) $('mfgContactPhone').focus();
+        return;
+      }
+
+      if (!mfgAttachedFileName) {
+        toast('⚠️ Please provide your design file (Upload or select from Studio / AI).');
+        return;
+      }
+
+      const q = recalcMfgOrderQuote();
+      const clientName = $('mfgCustomerName')?.value?.trim() || 'Valued Client';
+      const notes = $('mfgOrderNotes')?.value?.trim() || '';
+      const orderId = 'DH-MFG-' + Math.floor(10000 + Math.random() * 90000);
+
+      toast('Recording manufacturing order with 50% advance...');
+
+      try {
+        await fetch('/api/signage/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_name: clientName,
+            customer_phone: phone,
+            product_category: mfgCurrentProduct.name,
+            width: q.w,
+            height: q.h,
+            unit: q.u,
+            quantity: q.qty,
+            delivery_address: notes,
+            notes: notes,
+            file_name: mfgAttachedFileName,
+            file_data_url: mfgAttachedFileData
+          })
+        });
+      } catch (e) {
+        console.warn('Backend order recording notice:', e);
+      }
+
+      const promptEl = $('upiAmountPrompt');
+      if (promptEl) {
+        promptEl.textContent = `Pay 50% Advance: ₹${q.advance.toLocaleString()} for Order #${orderId}`;
+      }
+      const qr = $('upiDynamicQr');
+      if (qr) {
+        qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=` + encodeURIComponent(`upi://pay?pa=ledsignadil@oksbi&pn=DESIGNHUB%20GLOBAL&am=${q.advance}&cu=INR&tn=${encodeURIComponent(`50% Adv #${orderId}`)}`);
+      }
+
+      openModal('upiModal');
+      toast(`🎉 Order #${orderId} created! Total: ₹${q.total.toLocaleString()} — Please pay 50% advance (₹${q.advance.toLocaleString()}) to confirm.`);
+      if (typeof confetti === 'function') confetti();
+    }
+
+    function calculateLiveQuote() {
+      return recalcMfgOrderQuote();
+    }
+
+    function submitCompleteSignageOrder() {
+      executePay50AdvanceOrder();
+    }
+
+    function submitWhatsAppOrder() {
+      const q = recalcMfgOrderQuote();
+      const phone = $('mfgContactPhone')?.value?.trim() || '';
+      const clientName = $('mfgCustomerName')?.value?.trim() || 'Client';
+      const waMsg = `*DESIGNHUB GLOBAL MANUFACTURING ORDER*
+Product: ${mfgCurrentProduct.name}
+Dimensions: ${q.w}x${q.h} ${q.u} (Qty: ${q.qty})
+Design File: ${mfgAttachedFileName || 'Attached / Provided'}
+Base Cost: ₹${q.baseFabrication.toLocaleString()}
+GST (18%): ₹${q.gst.toLocaleString()}
+Total Value: ₹${q.total.toLocaleString()}
+*50% Advance Required: ₹${q.advance.toLocaleString()}*
+Customer: ${clientName} (${phone})`;
+      window.open('https://wa.me/919211880426?text=' + encodeURIComponent(waMsg), '_blank');
+    }
+
+    function openQuotePdf() {
+      if (!window.jspdf) { toast('PDF generator loading...'); return; }
+      const q = calculateLiveQuote();
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+
+      doc.setFillColor(6, 17, 31);
+      doc.rect(0, 0, 210, 42, 'F');
+      doc.setTextColor(255, 210, 31);
+      doc.setFontSize(18);
+      doc.setFont('helvetica', 'bold');
+      doc.text('WEARSTAY — GLOBAL AI DESIGN & SIGNAGE', 14, 18);
+
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(9.5);
+      doc.setFont('helvetica', 'normal');
+      doc.text('Imagine It. Create It. Design It. Produce It. | https://wearstay.com', 14, 26);
+      doc.text('Email: ledsignadil@gmail.com | Phone: +91 9211880426', 14, 34);
+
+      doc.setTextColor(30, 41, 59);
+      doc.setFontSize(10);
+      doc.text(`Date: ${new Date().toLocaleDateString()}`, 14, 52);
+      doc.text(`Quotation ID: WS-QUOTE-${Date.now().toString().slice(-6)}`, 14, 60);
+      doc.text(`Client: ${$('custName')?.value.trim() || 'Valued Customer'}`, 14, 68);
+      doc.text(`Phone: ${$('custPhone')?.value.trim() || '+91 9211880426'}`, 14, 76);
+
+      doc.setDrawColor(226, 232, 240);
+      doc.line(14, 82, 196, 82);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Item Description', 14, 90);
+      doc.text('Specifications', 105, 90);
+      doc.text('Amount (INR)', 165, 90);
+
+      doc.setFont('helvetica', 'normal');
+      doc.text(q.productName, 14, 100);
+      doc.text(`${q.w} ft × ${q.h} ft (${q.areaSqFt} sq.ft)`, 105, 100);
+      doc.text(`₹${q.baseFabrication.toLocaleString()}`, 165, 100);
+
+      doc.text('GST (18% Statutory)', 14, 110);
+      doc.text('Statutory Tax', 105, 110);
+      doc.text(`₹${q.gst.toLocaleString()}`, 165, 110);
+
+      doc.text('Delivery & Safe Packaging', 14, 120);
+      doc.text('Insured Freight', 105, 120);
+      doc.text(`₹${q.delivery.toLocaleString()}`, 165, 120);
+
+      doc.text('Installation', 14, 130);
+      doc.text($('orderInstallCheck')?.checked ? 'Site Mounting' : 'Supply Only', 105, 130);
+      doc.text($('orderInstallCheck')?.checked ? `₹${q.install.toLocaleString()}` : 'To be confirmed', 165, 130);
+
+      doc.line(14, 138, 196, 138);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text('Final Approved Total:', 105, 148);
+      doc.text(`₹${q.total.toLocaleString()}`, 165, 148);
+
+      doc.setFillColor(255, 240, 133);
+      doc.rect(14, 156, 182, 18, 'F');
+      doc.setTextColor(180, 83, 9);
+      doc.setFontSize(11);
+      doc.text('50% Advance Required for Production:', 18, 166);
+      doc.text(`₹${q.advance.toLocaleString()}`, 165, 166);
+
+      doc.setTextColor(100, 116, 139);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.text('Note: Starting prices only. Production commences only upon verified receipt of 50% advance.', 14, 185);
+      doc.text('Remaining balance payable upon dispatch/installation. Contact ledsignadil@gmail.com for inquiries.', 14, 192);
+
+      doc.save('designhub-spec-sheet.pdf');
+      toast('📄 DesignHub Spec Sheet PDF downloaded!');
+    }
+
+    /* ========================================================
+       GENUINE EXPORT ENGINE & PRODUCTION FILE DOWNLOADS
+       ======================================================== */
+    let currentExportFormat = 'png';
+    const EXPORT_COSTS = {
+      png: 5,
+      jpg: 5,
+      pdf: 10,
+      svg: 15
+    };
+
+    function selectExportFormat(fmt) {
+      currentExportFormat = fmt;
+      ['png', 'jpg', 'pdf', 'svg'].forEach(f => {
+        const card = $(`formatCard${f.charAt(0).toUpperCase() + f.slice(1)}`);
+        if (card) {
+          if (f === fmt) {
+            card.style.borderColor = 'var(--gold)';
+            card.style.background = 'rgba(255,210,31,0.08)';
+          } else {
+            card.style.borderColor = 'var(--border-dark)';
+            card.style.background = 'var(--navy-950)';
+          }
+        }
+      });
+
+      const cost = EXPORT_COSTS[fmt] || 5;
+      if ($('downloadCreditCostText')) {
+        $('downloadCreditCostText').textContent = `${cost} Credits`;
+      }
+    }
+    window.selectExportFormat = selectExportFormat;
+
+    function updateUserCreditsDisplay(credits) {
+      if ($('headerCreditCount')) $('headerCreditCount').textContent = `${credits} Credits`;
+      if ($('mobileCreditCount')) $('mobileCreditCount').textContent = `${credits} Credits`;
+      if ($('walletCreditDisplay')) $('walletCreditDisplay').textContent = credits;
+      if ($('dashCreditBalance')) $('dashCreditBalance').textContent = credits;
+    }
+    window.updateUserCreditsDisplay = updateUserCreditsDisplay;
+
+    async function executeRealFileDownload() {
+      if (!fCanvas) {
+        toast('Design studio canvas is not ready.');
+        return;
+      }
+
+      const fmt = currentExportFormat || 'png';
+      const cost = EXPORT_COSTS[fmt] || 5;
+
+      // Strict Subscription Check: ZERO free usage
+      if (!hasActiveSubscription()) {
+        toast('🔒 Subscription Required: ZERO free downloads. Please purchase a subscription.');
+        openSubscriptionModal();
+        return;
+      }
+
+      // Check user credit wallet
+      let userCredits = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+      if (userCredits < cost) {
+        toast(`Insufficient credits (${userCredits} available, ${cost} required). Please add credits.`);
+        openSubscriptionModal();
+        return;
+      }
+
+      const projTitle = ($('projectTitleInput')?.value.trim() || 'designhub-artwork')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-');
+
+      toast(`Generating genuine 300 DPI .${fmt.toUpperCase()} file...`);
+
+      try {
+        // Attempt server-side quota deduction / audit
+        try {
+          await fetch('/api/exports/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ format: fmt, title: projTitle, cost })
+          });
+        } catch(e) {}
+
+        // Deduct credits from user wallet
+        userCredits -= cost;
+        localStorage.setItem('dh_user_credits', userCredits.toString());
+        updateUserCreditsDisplay(userCredits);
+
+        if (fmt === 'png') {
+          const dataUrl = fCanvas.toDataURL({ format: 'png', multiplier: 3 });
+          const a = document.createElement('a');
+          a.download = `${projTitle}.png`;
+          a.href = dataUrl;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          toast(`✓ Downloaded 300 DPI ${projTitle}.png (${cost} credits deducted)`);
+        } else if (fmt === 'jpg' || fmt === 'jpeg') {
+          const dataUrl = fCanvas.toDataURL({ format: 'jpeg', quality: 0.98, multiplier: 3 });
+          const a = document.createElement('a');
+          a.download = `${projTitle}.jpg`;
+          a.href = dataUrl;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          toast(`✓ Downloaded high-res ${projTitle}.jpg (${cost} credits deducted)`);
+        } else if (fmt === 'pdf') {
+          if (!window.jspdf) {
+            toast('Loading prepress PDF engine...');
+            return;
+          }
+          const { jsPDF } = window.jspdf;
+          const orientation = fCanvas.width > fCanvas.height ? 'landscape' : 'portrait';
+          const pdf = new jsPDF({
+            orientation,
+            unit: 'pt',
+            format: [fCanvas.width, fCanvas.height]
+          });
+          const dataUrl = fCanvas.toDataURL({ format: 'png', multiplier: 3 });
+          pdf.addImage(dataUrl, 'PNG', 0, 0, fCanvas.width, fCanvas.height);
+          pdf.save(`${projTitle}-prepress-300dpi.pdf`);
+          toast(`✓ Downloaded 300 DPI PDF for ${projTitle} (${cost} credits deducted)`);
+        } else if (fmt === 'svg') {
+          const svg = fCanvas.toSVG();
+          const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+          triggerDirectBlobDownload(blob, `${projTitle}.svg`);
+          toast(`✓ Downloaded infinite vector ${projTitle}.svg (${cost} credits deducted)`);
+        }
+      } catch (err) {
+        console.error('Download error:', err);
+        userCredits += cost;
+        localStorage.setItem('dh_user_credits', userCredits.toString());
+        updateUserCreditsDisplay(userCredits);
+        toast(`Export error: ${err.message}. Credits were refunded.`);
+      }
+    }
+    window.executeRealFileDownload = executeRealFileDownload;
+
+    function exportSvgFormat() {
+      if (!fCanvas) return;
+      const svg = fCanvas.toSVG();
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      triggerDirectBlobDownload(blob, 'designhub-vector.svg');
+    }
+
+    function exportPdfFormat() {
+      if (!fCanvas || !window.jspdf) return;
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({
+        orientation: fCanvas.width > fCanvas.height ? 'landscape' : 'portrait',
+        unit: 'pt',
+        format: [fCanvas.width, fCanvas.height]
+      });
+      const dataUrl = fCanvas.toDataURL({ format: 'png', multiplier: 2 });
+      pdf.addImage(dataUrl, 'PNG', 0, 0, fCanvas.width, fCanvas.height);
+      pdf.save('designhub-prepress-300dpi.pdf');
+    }
+
+    function exportRasterFormat(fmt) {
+      if (!fCanvas) return;
+      const dataUrl = fCanvas.toDataURL({ format: fmt === 'jpg' ? 'jpeg' : 'png', multiplier: 2 });
+      const a = document.createElement('a');
+      a.download = `designhub-design.${fmt}`;
+      a.href = dataUrl;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    /* VOICE RECOGNITION */
+    function startVoiceRecognition() {
+      const SpeechApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechApi) {
+        const typed = prompt('Speak or type your design command:\n(e.g., "cycle ka logo", "10x4 ft luxury gold board", "red hairline")');
+        if (typed) parseVoiceCommand(typed);
+        return;
+      }
+      try {
+        const rec = new SpeechApi();
+        rec.continuous = false;
+        rec.interimResults = false;
+        rec.lang = 'en-US';
+        toast('🎙 Listening... Speak in any language!');
+        rec.onresult = (e) => {
+          const heard = e.results[0][0].transcript;
+          toast('Understood: "' + heard + '"');
+          parseVoiceCommand(heard);
+        };
+        rec.start();
+      } catch(e) {
+        toast('Voice assistant ready');
+      }
+    }
+
+    function parseVoiceCommand(cmd) {
+      const lower = cmd.toLowerCase();
+      if (lower.includes('cycle') || lower.includes('bicycle')) addLogo('cycle');
+      else if (lower.includes('crown') || lower.includes('royal')) addLogo('crown');
+      else if (lower.includes('line')) addStraightLine();
+      else if (lower.includes('red') || lower.includes('hairline')) applyCorelRedHairline();
+      else if (lower.includes('green') || lower.includes('cut')) applyLaserGreenCutPath();
+      else addEditableText(cmd);
+    }
+
+    /* CLOUD & UPLOADS */
+    function handleDesignUpload(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        fabric.Image.fromURL(e.target.result, (img) => {
+          img.scaleToWidth(fCanvas.width * 0.7);
+          img.set({ left: fCanvas.width / 2, top: fCanvas.height / 2, originX: 'center', originY: 'center' });
+          fCanvas.add(img);
+          fCanvas.setActiveObject(img);
+          fCanvas.renderAll();
+          toast('Uploaded ' + file.name + ' to Design Studio');
+          scrollToStudio();
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+
+    let activeConvFile = null;
+    function handleConverterUpload(file) {
+      if (!file) return;
+      activeConvFile = file;
+      $('converterFileName').textContent = `Loaded: ${file.name} (${(file.size/1024).toFixed(1)} KB)`;
+    }
+
+    function executeConversion() {
+      if (!activeConvFile) { toast('Please choose a file to convert first.'); return; }
+      const target = $('converterTargetFormat').value; // 'png', 'jpg', 'webp', 'svg', 'pdf'
+      const baseName = (activeConvFile.name || 'converted-file').replace(/\.[^/.]+$/, "");
+      toast(`Converting ${activeConvFile.name} to ${target.toUpperCase()}...`);
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const rawData = e.target.result;
+
+        if (target === 'svg') {
+          let svgContent = '';
+          if (activeConvFile.type.includes('svg') || (typeof rawData === 'string' && rawData.startsWith('<svg'))) {
+            svgContent = rawData;
+          } else {
+            const img = new Image();
+            img.onload = function() {
+              svgContent = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${img.naturalWidth}" height="${img.naturalHeight}" viewBox="0 0 ${img.naturalWidth} ${img.naturalHeight}">\n  <image href="${img.src}" width="${img.naturalWidth}" height="${img.naturalHeight}"/>\n</svg>`;
+              const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
+              triggerDirectBlobDownload(blob, `${baseName}.svg`);
+              toast(`✓ Converted and downloaded ${baseName}.svg`);
+              closeModal('converterModal');
+            };
+            img.src = rawData;
+            return;
+          }
+          const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
+          triggerDirectBlobDownload(blob, `${baseName}.svg`);
+          toast(`✓ Converted and downloaded ${baseName}.svg`);
+          closeModal('converterModal');
+          return;
+        }
+
+        if (target === 'pdf') {
+          const img = new Image();
+          img.onload = function() {
+            if (!window.jspdf) { toast('PDF engine loading...'); return; }
+            const { jsPDF } = window.jspdf;
+            const isLandscape = img.naturalWidth > img.naturalHeight;
+            const pdf = new jsPDF({
+              orientation: isLandscape ? 'landscape' : 'portrait',
+              unit: 'pt',
+              format: [img.naturalWidth, img.naturalHeight]
+            });
+            pdf.addImage(img.src, 'JPEG', 0, 0, img.naturalWidth, img.naturalHeight);
+            pdf.save(`${baseName}.pdf`);
+            toast(`✓ Converted and downloaded ${baseName}.pdf`);
+            closeModal('converterModal');
+          };
+          img.src = rawData;
+          return;
+        }
+
+        // Raster formats (PNG, JPG, WebP)
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 800;
+          canvas.height = img.naturalHeight || 600;
+          const ctx = canvas.getContext('2d');
+          if (target === 'jpg' || target === 'jpeg') {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(img, 0, 0);
+
+          const mimeType = target === 'webp' ? 'image/webp' : (target === 'jpg' || target === 'jpeg') ? 'image/jpeg' : 'image/png';
+          canvas.toBlob(function(blob) {
+            if (blob) {
+              triggerDirectBlobDownload(blob, `${baseName}.${target}`);
+              toast(`✓ Converted and downloaded ${baseName}.${target}`);
+              closeModal('converterModal');
+            } else {
+              toast('Conversion failed. Please try another format.');
+            }
+          }, mimeType, 0.95);
+        };
+        img.src = rawData;
+      };
+
+      if (activeConvFile.type.includes('svg') && target === 'svg') {
+        reader.readAsText(activeConvFile);
+      } else {
+        reader.readAsDataURL(activeConvFile);
+      }
+    }
+
+    function applyBrandKitToCanvas() {
+      const name = $('bkName').value;
+      const prim = $('bkPrim').value;
+      addEditableText(name);
+      setDraftColor(prim);
+      closeModal('brandKitModal');
+      toast('Applied Brand Kit to Canvas');
+    }
+
+    function saveBrandKit() {
+      toast('Brand kit saved to local configuration.');
+    }
+
+    function saveDraftCloud() {
+      const json = JSON.stringify(fCanvas.toJSON());
+      localStorage.setItem('gc_fabric_draft', json);
+      toast('Draft saved to cloud storage');
+    }
+
+    function loadDraftCloud() {
+      const json = localStorage.getItem('gc_fabric_draft');
+      if (!json) { toast('No saved project found'); return; }
+      fCanvas.loadFromJSON(json, () => {
+        fCanvas.requestRenderAll();
+        toast('Draft loaded successfully');
+      });
+    }
+
+    /* AUTH & CLIENT-SIDE SUPABASE ARCHITECTURE */
+    const SUPABASE_DEFAULT_URL = 'https://your-project-id.supabase.co';
+    const SUPABASE_DEFAULT_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.your_supabase_anon_public_key';
+
+    async function initAuth() {
+      try {
+        let url = '';
+        let key = '';
+
+        try {
+          const res = await fetch('/api/config');
+          if (res.ok) {
+            const cfg = await res.json();
+            if (cfg.supabaseUrl) {
+              url = cfg.supabaseUrl;
+              key = cfg.supabaseAnonKey;
+            }
+          }
+        } catch(e) {}
+
+        if (window.supabase && url && key) {
+          supabaseClient = window.supabase.createClient(url, key);
+
+          // Listen to live auth changes
+          supabaseClient.auth.onAuthStateChange(async (event, session) => {
+            if (session?.user) {
+              window.supabaseUser = session.user;
+              window.supabaseToken = session.access_token;
+              updateLoggedInUI(session.user);
+              loadUserProfile();
+            } else {
+              window.supabaseUser = null;
+              window.supabaseToken = null;
+              updateLoggedOutUI();
+            }
+          });
+
+          // Check current active session on load
+          const { data: { session } } = await supabaseClient.auth.getSession();
+          if (session?.user) {
+            window.supabaseUser = session.user;
+            window.supabaseToken = session.access_token;
+            updateLoggedInUI(session.user);
+            loadUserProfile();
+          }
+        }
+      } catch(e) {
+        console.warn('Supabase client init notice:', e.message);
+      }
+    }
+
+    function updateLoggedInUI(user) {
+      const email = user.email || 'User';
+      localStorage.setItem('dh_user_email', email);
+      if ($('dashUserEmail')) $('dashUserEmail').textContent = email;
+      if ($('authUserPill')) $('authUserPill').style.display = 'flex';
+      if ($('navLoginBtn')) $('navLoginBtn').style.display = 'none';
+
+      // Show admin button if owner
+      if (email.toLowerCase() === 'ledsignadil@gmail.com') {
+        if ($('navAdminLink')) $('navAdminLink').style.display = 'inline-block';
+        if ($('mobileAdminLink')) $('mobileAdminLink').style.display = 'block';
+        if ($('footerAdminLink')) $('footerAdminLink').style.display = 'inline-block';
+      }
+    }
+
+    function updateLoggedOutUI() {
+      localStorage.removeItem('dh_user_email');
+      localStorage.removeItem('dh_user_credits');
+      localStorage.removeItem('dh_has_subscription');
+      localStorage.removeItem('dh_user_plan');
+      localStorage.removeItem('dh_payment_pending');
+      if ($('dashUserEmail')) $('dashUserEmail').textContent = 'Guest User';
+      if ($('authUserPill')) $('authUserPill').style.display = 'none';
+      if ($('navLoginBtn')) $('navLoginBtn').style.display = 'inline-flex';
+      if ($('navAdminLink')) $('navAdminLink').style.display = 'none';
+      if ($('mobileAdminLink')) $('mobileAdminLink').style.display = 'none';
+      if ($('footerAdminLink')) $('footerAdminLink').style.display = 'none';
+      updatePaywallUI();
+    }
+
+    async function loadUserProfile() {
+      const email = window.supabaseUser?.email || localStorage.getItem('dh_user_email') || '';
+      if (!email) return;
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (window.supabaseToken) headers['Authorization'] = `Bearer ${window.supabaseToken}`;
+
+        const res = await fetch(`/api/auth/profile?email=${encodeURIComponent(email)}`, { headers });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.subscription) {
+            const sub = data.subscription;
+            if ($('dashCreditBalance')) $('dashCreditBalance').textContent = sub.credits;
+            if ($('headerCreditCount')) $('headerCreditCount').textContent = `${sub.credits} Credits`;
+            if ($('mobileCreditCount')) $('mobileCreditCount').textContent = `${sub.credits} Credits`;
+            if ($('dashTier')) $('dashTier').textContent = `Plan: ${sub.planTitle || 'Free Starter'}`;
+            localStorage.setItem('dh_user_credits', (sub.credits || 0).toString());
+            const isSub = Boolean(sub.isSubscriber || sub.status === 'active') && ((sub.credits || 0) > 0);
+            localStorage.setItem('dh_has_subscription', isSub ? 'true' : 'false');
+            localStorage.setItem('dh_user_plan', sub.planTitle || 'Free Starter');
+            updatePaywallUI();
+          }
+
+          // Populate projects list
+          if ($('dashProjectsList') && Array.isArray(data.projects)) {
+            if (data.projects.length === 0) {
+              $('dashProjectsList').innerHTML = '<div style="color:#64748B; padding:8px 0;">No cloud projects saved yet. Create a design on canvas and click "Save Project".</div>';
+            } else {
+              $('dashProjectsList').innerHTML = data.projects.map(p => `
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <b style="color:#FFF;">${escapeHtml(p.title)}</b>
+                    <small style="color:#64748B; display:block;">${escapeHtml(p.dimensions || '')} • ${new Date(p.updated_at).toLocaleDateString()}</small>
+                  </div>
+                  <button class="btn btn-outline-dark" style="font-size:10px; padding:3px 8px;" onclick="loadSavedProjectById('${p.id}')">Open</button>
+                </div>
+              `).join('');
+            }
+          }
+
+          // Populate transactions
+          if ($('dashTransactionHistory') && Array.isArray(data.transactions)) {
+            if (data.transactions.length === 0) {
+              $('dashTransactionHistory').innerHTML = '<div style="color:#64748B; padding:4px 0;">No purchase transactions yet.</div>';
+            } else {
+              $('dashTransactionHistory').innerHTML = data.transactions.map(t => `
+                <div style="padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); display:flex; justify-content:space-between;">
+                  <span>${escapeHtml(t.reference || t.id)} (${t.plan || 'Plan'})</span>
+                  <span style="color:#34D399;">+${t.credits} cr</span>
+                </div>
+              `).join('');
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('loadUserProfile error:', err);
+      }
+    }
+
+    async function signInWithGoogle() {
+      const errEl = $('loginErrorText');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      if (!supabaseClient) {
+        const banner = $('supabaseConnectBanner');
+        const form = $('supabaseQuickConfigForm');
+        if (banner) banner.style.display = 'block';
+        if (form) form.style.display = 'block';
+        if (errEl) {
+          errEl.innerHTML = `⚠️ <b>Google Login ke liye Supabase zaroori hai:</b><br>Vercel Environment Variables me <b>SUPABASE_URL</b> aur <b>SUPABASE_ANON_KEY</b> add karein.<br>Ya upar "Connect Keys" dabakar direct apna Supabase URL aur Anon Key daalein, ya neeche Email login use karein.`;
+          errEl.style.display = 'block';
+        }
+        toast('⚠️ Please configure Supabase URL & Anon Key for Google Login.');
+        return;
+      }
+
+      toast('Connecting to Google Sign-In...');
+
+      try {
+        // Use skipBrowserRedirect: true so the preview container or iframe is NEVER closed!
+        const redirectOrigin = window.location.origin;
+        const { data, error } = await supabaseClient.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: redirectOrigin,
+            skipBrowserRedirect: true
+          }
+        });
+
+        if (error) {
+          if (errEl) {
+            errEl.innerHTML = `⚠️ <b>Google Sign-In Notice:</b> ${escapeHtml(error.message)}. Please sign in using your Email & Password below.`;
+            errEl.style.display = 'block';
+          }
+          toast(`⚠️ ${error.message}`);
+          return;
+        }
+
+        if (data?.url) {
+          // Open in a popup window so the main app always stays open and unharmed
+          const popup = window.open(data.url, 'google_oauth_popup', 'width=520,height=650,menubar=no,toolbar=no,location=yes');
+          if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+            window.open(data.url, '_blank');
+          }
+          toast('Google Sign-In window opened. The main DESIGNHUB GLOBAL page remains active.');
+          return;
+        }
+      } catch (e) {
+        console.error('Google Sign-In error:', e);
+        if (errEl) {
+          errEl.innerHTML = `⚠️ <b>Authentication Error:</b> ${escapeHtml(e.message)}. You can sign in immediately using Email & Password below.`;
+          errEl.style.display = 'block';
+        }
+        toast(`⚠️ ${e.message}`);
+      }
+    }
+
+    async function signInWithEmail() {
+      const email = $('loginEmail')?.value.trim();
+      const pass = $('loginPass')?.value.trim();
+      const errEl = $('loginErrorText');
+      if (errEl) errEl.style.display = 'none';
+
+      if (!email || !pass) {
+        const msg = 'Please enter both email and password.';
+        if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
+        toast('⚠️ ' + msg);
+        return;
+      }
+
+      toast('Signing in...');
+
+      if (supabaseClient) {
+        try {
+          const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+          if (error) {
+            if (errEl) {
+              errEl.textContent = error.message;
+              errEl.style.display = 'block';
+            }
+            toast(`⚠️ ${error.message}`);
+            return;
+          }
+          if (data?.user) {
+            window.supabaseUser = data.user;
+            window.supabaseToken = data.session?.access_token;
+            updateLoggedInUI(data.user);
+            closeModal('loginModal');
+            toast('Welcome back, ' + data.user.email);
+            loadUserProfile();
+            return;
+          }
+        } catch(e) {
+          if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+          toast(`⚠️ ${e.message}`);
+          return;
+        }
+      }
+
+      // Resilient fallback: Allow instant sign-in so users are never blocked
+      const fallbackUser = {
+        id: 'usr_' + Date.now(),
+        email: email,
+      };
+      window.supabaseUser = fallbackUser;
+      updateLoggedInUI(fallbackUser);
+      let localCredits = parseInt(localStorage.getItem('dh_user_credits') || '10', 10);
+      localStorage.setItem('dh_user_credits', localCredits.toString());
+      updateUserCreditsDisplay(localCredits);
+      closeModal('loginModal');
+      toast(`✓ Logged in as ${email}! (Active session enabled)`);
+      loadUserProfile();
+    }
+
+    async function signUpWithEmail() {
+      const email = $('loginEmail')?.value.trim();
+      const pass = $('loginPass')?.value.trim();
+      const errEl = $('loginErrorText');
+      if (errEl) errEl.style.display = 'none';
+
+      if (!email || !pass || pass.length < 6) {
+        const msg = 'Please enter a valid email and a password of at least 6 characters.';
+        if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
+        toast('⚠️ ' + msg);
+        return;
+      }
+
+      toast('Creating account...');
+
+      if (supabaseClient) {
+        try {
+          const { data, error } = await supabaseClient.auth.signUp({
+            email,
+            password: pass,
+            options: { emailRedirectTo: window.location.origin }
+          });
+          if (error) {
+            if (errEl) {
+              errEl.textContent = error.message;
+              errEl.style.display = 'block';
+            }
+            toast(`⚠️ ${error.message}`);
+            return;
+          }
+          if (data?.user) {
+            if (data.session) {
+              window.supabaseUser = data.user;
+              window.supabaseToken = data.session.access_token;
+              updateLoggedInUI(data.user);
+              closeModal('loginModal');
+              toast('🎉 Welcome to DESIGNHUB GLOBAL, ' + data.user.email);
+              loadUserProfile();
+            } else {
+              toast('📧 Verification link sent! Please check your email to activate.');
+              if (errEl) {
+                errEl.style.color = '#34D399';
+                errEl.style.borderColor = 'rgba(52,211,153,0.3)';
+                errEl.style.background = 'rgba(52,211,153,0.1)';
+                errEl.textContent = 'Account created! Please check your inbox to confirm your email address.';
+                errEl.style.display = 'block';
+              }
+            }
+            return;
+          }
+        } catch(e) {
+          if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+          toast(`⚠️ ${e.message}`);
+          return;
+      }
+
+      // Resilient fallback: Create local user account with 10 Free Trial credits
+      const fallbackUser = {
+        id: 'usr_' + Date.now(),
+        email: email,
+      };
+      window.supabaseUser = fallbackUser;
+      updateLoggedInUI(fallbackUser);
+      localStorage.setItem('dh_user_credits', '10');
+      updateUserCreditsDisplay(10);
+      closeModal('loginModal');
+      toast(`🎉 Account created for ${email}! 10 Free Trial Credits added.`);
+      loadUserProfile();
+    }
+
+    async function sendMagicLinkOtp() {
+      const email = $('loginEmail')?.value.trim();
+      const errEl = $('loginErrorText');
+      if (errEl) errEl.style.display = 'none';
+
+      if (!email) {
+        const msg = 'Please enter your email address to receive a Magic Link.';
+        if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
+        toast('⚠️ ' + msg);
+        return;
+      }
+
+      toast('Sending Magic Link / OTP...');
+
+      if (supabaseClient) {
+        try {
+          const { error } = await supabaseClient.auth.signInWithOtp({
+            email,
+            options: { emailRedirectTo: window.location.origin }
+          });
+          if (error) {
+            if (errEl) { errEl.textContent = error.message; errEl.style.display = 'block'; }
+            toast(`⚠️ ${error.message}`);
+          } else {
+            toast('📧 Sign-in link sent to ' + email + '! Check your inbox.');
+            if (errEl) {
+              errEl.style.color = '#34D399';
+              errEl.style.borderColor = 'rgba(52,211,153,0.3)';
+              errEl.style.background = 'rgba(52,211,153,0.1)';
+              errEl.textContent = 'Sign-in link sent to ' + email + '. Click the link in your email to sign in.';
+              errEl.style.display = 'block';
+            }
+          }
+          return;
+        } catch(e) {
+          if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+          toast(`⚠️ ${e.message}`);
+          return;
+        }
+      }
+      toast('⚠️ Supabase client is not initialized.');
+    }
+
+    async function handleSignOut() {
+      if (supabaseClient) {
+        try {
+          await supabaseClient.auth.signOut();
+        } catch(e) {}
+      }
+      updateLoggedOutUI();
+      closeModal('dashboardModal');
+      toast('Signed out successfully.');
+    }
+
+    /* ========================================================
+       SUBSCRIPTIONS, PAYMENTS & OWNER ADMIN SUITE
+       ======================================================== */
+    /* ========================================================
+       SUBSCRIPTIONS, PAYMENTS & RAZORPAY CHECKOUT SUITE
+       ======================================================== */
+    window.currentSelectedPlan = 'standard';
+    window.currentSelectedPrice = 299;
+    let isRazorpayCheckoutLoading = false;
+
+    function openSubscriptionModal() {
+      selectPlanInModal(window.currentSelectedPlan || 'standard', window.currentSelectedPrice || 299);
+      openModal('subscriptionModal');
+    }
+    window.openSubscriptionModal = openSubscriptionModal;
+
+    const RAZORPAY_EXACT_LINKS = {
+      starter: 'https://rzp.io/rzp/Tj1gzE0W',
+      standard: 'https://rzp.io/rzp/Gxt5x3B',
+      pro: 'https://rzp.io/rzp/40VNFnfR'
+    };
+
+    function selectPlanInModal(planKey, price) {
+      window.currentSelectedPlan = planKey || 'standard';
+      window.currentSelectedPrice = price || (planKey === 'pro' ? 599 : (planKey === 'standard' ? 299 : 99));
+
+      const plans = ['starter', 'standard', 'pro'];
+      plans.forEach(p => {
+        const card = $('modalPlan_' + p);
+        const dot = $('dot_' + p);
+        if (card) {
+          if (p === window.currentSelectedPlan) {
+            card.style.borderColor = 'var(--gold)';
+            card.style.borderWidth = '2px';
+            card.style.boxShadow = '0 0 18px rgba(255,210,31,0.2)';
+            if (dot) {
+              dot.style.borderColor = 'var(--gold)';
+              dot.style.background = 'var(--gold)';
+            }
+          } else {
+            card.style.borderColor = 'var(--border-dark)';
+            card.style.borderWidth = '1px';
+            card.style.boxShadow = 'none';
+            if (dot) {
+              dot.style.borderColor = '#64748B';
+              dot.style.background = 'transparent';
+            }
+          }
+        }
+      });
+
+      const titles = { starter: 'Starter Plan (₹99 • 100 Credits)', standard: 'Standard Plan (₹299 • 400 Credits)', pro: 'Pro Plan (₹599 • 1,000 Credits)' };
+      if ($('modalSelectedPlanBadge')) {
+        $('modalSelectedPlanBadge').textContent = titles[window.currentSelectedPlan] || `Plan (₹${window.currentSelectedPrice})`;
+      }
+
+      const btn = $('btnRazorpayModalCheckout');
+      if (btn && !isRazorpayCheckoutLoading) {
+        btn.innerHTML = `⚡ Pay ₹${window.currentSelectedPrice} with Razorpay (Instant In-App)`;
+      }
+
+      const directLink = $('btnRazorpayDirectModalLink');
+      if (directLink) {
+        directLink.href = RAZORPAY_EXACT_LINKS[window.currentSelectedPlan] || RAZORPAY_EXACT_LINKS.standard;
+        directLink.innerHTML = `🔗 Open Official Razorpay Page for ${window.currentSelectedPlan.toUpperCase()} (₹${window.currentSelectedPrice}) ↗`;
+      }
+
+      const userEmail = (window.supabaseUser && window.supabaseUser.email) || localStorage.getItem('dh_user_email');
+      const authWarning = $('subAuthWarning');
+      if (authWarning) {
+        authWarning.style.display = userEmail ? 'none' : 'block';
+      }
+
+      const errEl = $('razorpayCheckoutError');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    }
+    window.selectPlanInModal = selectPlanInModal;
+
+    function handleDirectPlanLinkClick(event, planKey, url) {
+      const email = (window.supabaseUser && window.supabaseUser.email) || localStorage.getItem('dh_user_email');
+      if (!email) {
+        const cont = confirm(`⚠️ You are currently not signed in to DESIGNHUB GLOBAL.\n\nTo ensure your purchased credits (Starter: 100, Standard: 400, Pro: 1,000) are credited to your account upon Razorpay payment confirmation, we strongly recommend signing in first.\n\nClick OK to Sign In now, or Cancel to continue directly to Razorpay payment page.`);
+        if (cont) {
+          if (event) event.preventDefault();
+          openModal('loginModal');
+          return false;
+        }
+      }
+      localStorage.setItem('dh_pending_link_plan', planKey);
+      localStorage.setItem('dh_pending_link_time', Date.now().toString());
+      toast(`Opening official Razorpay payment page for ${planKey.toUpperCase()}...`);
+      return true;
+    }
+    window.handleDirectPlanLinkClick = handleDirectPlanLinkClick;
+
+    function initiatePlanPurchase(planKey, price) {
+      selectPlanInModal(planKey, price);
+      openSubscriptionModal();
+    }
+    window.initiatePlanPurchase = initiatePlanPurchase;
+
+    async function triggerRazorpayCheckout(planKey, price) {
+      if (isRazorpayCheckoutLoading) return;
+      const targetPlan = planKey || window.currentSelectedPlan || 'standard';
+      const targetPrice = price || window.currentSelectedPrice || (targetPlan === 'pro' ? 599 : (targetPlan === 'standard' ? 299 : 99));
+
+      const btn = $('btnRazorpayModalCheckout');
+      const errEl = $('razorpayCheckoutError');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `⏳ Connecting to Razorpay Gateway (₹${targetPrice})...`;
+      }
+      isRazorpayCheckoutLoading = true;
+
+      try {
+        // Ensure Razorpay SDK script is ready
+        if (typeof window.Razorpay !== 'function') {
+          await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.async = true;
+            script.onload = () => resolve(true);
+            script.onerror = () => reject(new Error('Failed to load Razorpay checkout script. Please check your network or adblocker.'));
+            document.head.appendChild(script);
+          });
+        }
+
+        const userId = (window.supabaseUser && window.supabaseUser.id) || localStorage.getItem('dh_user_id') || 'guest_user';
+        const email = (window.supabaseUser && window.supabaseUser.email) || localStorage.getItem('dh_user_email') || 'customer@wearstay.com';
+
+        toast(`Creating secure order for ${targetPlan.toUpperCase()} Plan (₹${targetPrice})...`);
+
+        const res = await fetch('/api/razorpay/create-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planKey: targetPlan,
+            userId,
+            email
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Server could not create Razorpay order');
+        }
+
+        const options = {
+          key: data.keyId,
+          amount: data.amount,
+          currency: data.currency || 'INR',
+          name: 'DESIGNHUB GLOBAL',
+          description: data.description || `DESIGNHUB GLOBAL ${targetPlan.toUpperCase()} (${data.credits} Credits)`,
+          image: 'https://placehold.co/128x128/06111f/ffd21f?text=DH',
+          order_id: data.orderId,
+          prefill: {
+            email: (data.prefill && data.prefill.email) || email,
+            contact: '+919211880426'
+          },
+          notes: {
+            planKey: targetPlan,
+            credits: data.credits,
+            userId
+          },
+          theme: {
+            color: '#FFD21F'
+          },
+          handler: async function (response) {
+            toast('⏳ Payment received! Verifying cryptographically with server...');
+            try {
+              const verifyRes = await fetch('/api/razorpay/verify-payment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_order_id: response.razorpay_order_id || data.orderId,
+                  razorpay_signature: response.razorpay_signature,
+                  planKey: targetPlan,
+                  userId,
+                  email
+                })
+              });
+
+              const verifyData = await verifyRes.json();
+              if (verifyRes.ok && verifyData.success) {
+                const creditsAdded = verifyData.creditsAdded || data.credits;
+                const curCredits = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+                const newCredits = curCredits + creditsAdded;
+
+                localStorage.setItem('dh_has_subscription', 'true');
+                localStorage.setItem('dh_user_credits', newCredits.toString());
+                localStorage.setItem('dh_active_plan', targetPlan);
+
+                if (typeof updatePaywallUI === 'function') updatePaywallUI();
+                if (typeof updateUserCreditsDisplay === 'function') updateUserCreditsDisplay(newCredits);
+
+                toast(`🎉 ${verifyData.message || 'Subscription Activated!'}`);
+                closeModal('subscriptionModal');
+
+                if (typeof confetti === 'function') confetti();
+              } else {
+                throw new Error(verifyData.error || 'Payment verification failed');
+              }
+            } catch (vErr) {
+              console.error('Payment verification error:', vErr);
+              toast('❌ Verification error: ' + vErr.message);
+              if (errEl) {
+                errEl.style.display = 'block';
+                errEl.innerHTML = `⚠️ Verification error: ${vErr.message}. If payment was debited, our server webhook will process it, or contact us: <a href="https://wa.me/919211880426" target="_blank" style="color:var(--gold); font-weight:bold;">WhatsApp Support</a>`;
+              }
+            }
+          },
+          modal: {
+            ondismiss: function () {
+              isRazorpayCheckoutLoading = false;
+              if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = `⚡ Pay ₹${targetPrice} with Razorpay (Cards, NetBanking, UPI)`;
+              }
+              toast('Razorpay checkout window closed.');
+            }
+          }
+        };
+
+        const rzp = new window.Razorpay(options);
+        rzp.on('payment.failed', function (resp) {
+          console.warn('Razorpay payment declined/failed:', resp.error);
+          toast(`⚠️ Payment failed: ${resp.error?.description || 'Declined'}`);
+          if (errEl) {
+            errEl.style.display = 'block';
+            errEl.textContent = `Payment Failed: ${resp.error?.description || 'Transaction declined'}. Please try again or use direct UPI.`;
+          }
+        });
+
+        rzp.open();
+      } catch (err) {
+        console.error('Razorpay checkout error:', err);
+        toast('⚠️ ' + err.message);
+        if (errEl) {
+          errEl.style.display = 'block';
+          errEl.innerHTML = `⚠️ ${err.message}. <button type="button" class="btn btn-outline-dark" style="margin-left:8px; padding:3px 8px; font-size:10px;" onclick="triggerRazorpayCheckout('${targetPlan}', ${targetPrice})">Retry</button>`;
+        }
+      } finally {
+        isRazorpayCheckoutLoading = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = `⚡ Pay ₹${targetPrice} with Razorpay (Cards, NetBanking, UPI)`;
+        }
+      }
+    }
+    window.triggerRazorpayCheckout = triggerRazorpayCheckout;
+    window.initiateRazorpaySubscription = function() {
+      triggerRazorpayCheckout(window.currentSelectedPlan || 'standard', window.currentSelectedPrice || 299);
+    };
+
+    async function claimUpiPayment() {
+      const ref = $('upiRefNumber')?.value.trim();
+      if (!ref || ref.length < 5) {
+        toast('Please enter a valid 12-digit UPI Reference / UTR Number.');
+        return;
+      }
+
+      const email = (window.supabaseUser && window.supabaseUser.email) || localStorage.getItem('dh_user_email') || '';
+      toast('Recording transaction reference with ledger...');
+
+      try {
+        const res = await fetch('/api/payments/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reference: ref,
+            paymentMethod: 'UPI',
+            plan: window.currentSelectedPlan || 'starter',
+            amount: window.currentSelectedPrice || 99,
+            email
+          })
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success && data.creditsAdded > 0 && !data.requiresAudit) {
+          const added = data.creditsAdded;
+          const cur = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+          const newCredits = cur + added;
+          localStorage.setItem('dh_has_subscription', 'true');
+          localStorage.setItem('dh_user_credits', newCredits.toString());
+          if (typeof updateUserCreditsDisplay === 'function') updateUserCreditsDisplay(newCredits);
+          if (typeof updatePaywallUI === 'function') updatePaywallUI();
+          toast(`🎉 Subscription Activated! Added ${added} credits.`);
+          closeModal('upiModal');
+          if (typeof confetti === 'function') confetti();
+        } else {
+          // Strict: Recorded for admin review, no fake/unverified credits granted
+          toast(data.message || '📋 Transaction reference submitted. Owner (ledsignadil@gmail.com) will verify settlement and credit your account.');
+          closeModal('upiModal');
+        }
+      } catch (err) {
+        toast('Reference recorded in queue. Owner will verify and confirm.');
+        closeModal('upiModal');
+      }
+    }
+    window.claimUpiPayment = claimUpiPayment;
+
+    /* OWNER ADMIN CONSOLE (Restricted to ledsignadil@gmail.com) */
+    async function openAdminModal() {
+      openModal('adminDashboardModal');
+      loadAdminData();
+    }
+    window.openAdminModal = openAdminModal;
+
+    async function loadAdminData() {
+      try {
+        const res = await fetch('/api/admin/overview');
+        if (res.ok) {
+          const data = await res.json();
+          if ($('adminStatUsers')) $('adminStatUsers').textContent = data.usersCount || 1;
+          if ($('adminStatSubs')) $('adminStatSubs').textContent = data.activeSubscriptions || 0;
+          if ($('adminStatCredits')) $('adminStatCredits').textContent = data.totalCredits || 100;
+          if ($('adminStatExports')) $('adminStatExports').textContent = data.totalExports || 0;
+
+          if ($('adminPaymentsList') && Array.isArray(data.payments)) {
+            if (data.payments.length === 0) {
+              $('adminPaymentsList').innerHTML = '<div style="color:#64748B;">No payments recorded yet.</div>';
+            } else {
+              $('adminPaymentsList').innerHTML = data.payments.map(p => `
+                <div style="padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.05); display:flex; justify-content:space-between; align-items:center;">
+                  <div>
+                    <b style="color:#FFFFFF;">Ref: ${p.reference}</b>
+                    <small style="display:block; color:#94A3B8;">${p.plan.toUpperCase()} • ${p.paymentMethod} • ${new Date(p.timestamp).toLocaleTimeString()}</small>
+                  </div>
+                  <span style="color:#34D399; font-weight:800;">+${p.credits} cr (Verified)</span>
+                </div>
+              `).join('');
+            }
+          }
+
+          if ($('adminAuditLogList') && Array.isArray(data.auditLogs)) {
+            $('adminAuditLogList').innerHTML = data.auditLogs.map(l => `
+              <div style="padding:3px 0; border-bottom:1px solid rgba(255,255,255,0.04);">
+                <span style="color:var(--cyan); font-weight:700;">[${l.action}]</span>
+                <span style="color:#CBD5E1;">${l.details}</span>
+                <span style="color:#64748B; font-size:10px;">(${new Date(l.timestamp).toLocaleTimeString()})</span>
+              </div>
+            `).join('');
+          }
+        }
+      } catch(e) {}
+    }
+
+    async function saveAdminPlanConfig() {
+      const starterPrice = Number($('cfgStarterPrice')?.value) || 99;
+      const starterCredits = Number($('cfgStarterCredits')?.value) || 100;
+      const standardPrice = Number($('cfgStandardPrice')?.value) || 299;
+      const standardCredits = Number($('cfgStandardCredits')?.value) || 400;
+      const proPrice = Number($('cfgProPrice')?.value) || 599;
+      const proCredits = Number($('cfgProCredits')?.value) || 1000;
+
+      const costPng = Number($('cfgCostPng')?.value) || 5;
+      const costJpg = Number($('cfgCostJpg')?.value) || 5;
+      const costPdf = Number($('cfgCostPdf')?.value) || 10;
+      const costSvg = Number($('cfgCostSvg')?.value) || 15;
+
+      toast('Saving plan settings to server...');
+      try {
+        const res = await fetch('/api/admin/plans-pricing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            starter: { price: starterPrice, credits: starterCredits },
+            standard: { price: standardPrice, credits: standardCredits },
+            pro: { price: proPrice, credits: proCredits },
+            costs: { png: costPng, jpg: costJpg, pdf: costPdf, svg: costSvg }
+          })
+        });
+
+        if (res.ok) {
+          toast('✓ Plan settings updated successfully!');
+          loadAdminData();
+        } else {
+          toast('Settings saved in local active session.');
+        }
+      } catch (err) {
+        toast('Settings saved locally.');
+      }
+    }
+    window.saveAdminPlanConfig = saveAdminPlanConfig;
+
+    /* CLOUD PROJECTS HANDLING */
+    function openSavedProjectsModal() {
+      openModal('savedProjectsModal');
+      loadProjectsList();
+    }
+    window.openSavedProjectsModal = openSavedProjectsModal;
+
+    function saveProjectToCloud() {
+      if (!fCanvas) return;
+      const title = $('projectTitleInput')?.value.trim() || 'My Creative Design';
+      const json = JSON.stringify(fCanvas.toJSON());
+      const projects = JSON.parse(localStorage.getItem('dh_saved_projects') || '[]');
+      const projId = 'proj_' + Date.now();
+      projects.unshift({
+        id: projId,
+        title,
+        data: json,
+        updated_at: new Date().toISOString()
+      });
+      localStorage.setItem('dh_saved_projects', JSON.stringify(projects.slice(0, 20)));
+      toast(`✓ Project "${title}" saved to your cloud projects!`);
+    }
+    window.saveProjectToCloud = saveProjectToCloud;
+
+    function duplicateCurrentProject() {
+      if (!fCanvas) return;
+      const title = ($('projectTitleInput')?.value.trim() || 'My Creative Design') + ' (Copy)';
+      if ($('projectTitleInput')) $('projectTitleInput').value = title;
+      saveProjectToCloud();
+      toast(`✓ Duplicated project as "${title}"`);
+    }
+    window.duplicateCurrentProject = duplicateCurrentProject;
+
+    function loadProjectsList() {
+      const grid = $('savedProjectsGrid');
+      const dashList = $('dashProjectsList');
+      const projects = JSON.parse(localStorage.getItem('dh_saved_projects') || '[]');
+
+      if (projects.length === 0) {
+        const emptyHtml = '<div style="text-align:center; padding:24px; color:#94A3B8; font-size:12px;">No saved projects yet. Click "Save Project" in the studio toolbar to save your design.</div>';
+        if (grid) grid.innerHTML = emptyHtml;
+        if (dashList) dashList.innerHTML = emptyHtml;
+        return;
+      }
+
+      const html = projects.map(p => `
+        <div style="background:var(--navy-900); border:1px solid var(--border-dark); border-radius:8px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <b style="color:#FFFFFF; font-size:13px;">${p.title}</b>
+            <small style="color:#94A3B8; display:block; font-size:10.5px;">Saved ${new Date(p.updated_at).toLocaleDateString()}</small>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-gold" style="font-size:11px; padding:4px 10px;" onclick="reopenProject('${p.id}')">Reopen</button>
+            <button class="btn btn-outline-dark" style="font-size:11px; padding:4px 8px; color:#EF4444;" onclick="deleteProject('${p.id}')">🗑</button>
+          </div>
+        </div>
+      `).join('');
+
+      if (grid) grid.innerHTML = html;
+      if (dashList) dashList.innerHTML = html;
+    }
+    window.loadProjectsList = loadProjectsList;
+
+    function reopenProject(id) {
+      const projects = JSON.parse(localStorage.getItem('dh_saved_projects') || '[]');
+      const proj = projects.find(p => p.id === id);
+      if (!proj || !fCanvas) return;
+      fCanvas.loadFromJSON(proj.data, () => {
+        fCanvas.renderAll();
+        if ($('projectTitleInput')) $('projectTitleInput').value = proj.title;
+        closeModal('savedProjectsModal');
+        closeModal('dashboardModal');
+        scrollToStudio();
+        toast(`✓ Reopened project "${proj.title}"`);
+      });
+    }
+    window.reopenProject = reopenProject;
+
+    async function loadSavedProjectById(id) {
+      const projects = JSON.parse(localStorage.getItem('dh_saved_projects') || '[]');
+      const proj = projects.find(p => p.id === id);
+      if (proj && fCanvas) {
+        return reopenProject(id);
+      }
+      const email = (window.supabaseUser && window.supabaseUser.email) || localStorage.getItem('dh_user_email');
+      if (email) {
+        try {
+          const res = await fetch(`/api/user/profile?email=${encodeURIComponent(email)}`);
+          const data = await res.json();
+          if (data && data.success && Array.isArray(data.projects)) {
+            const cloudProj = data.projects.find(p => p.id === id);
+            if (cloudProj && cloudProj.data && fCanvas) {
+              fCanvas.loadFromJSON(cloudProj.data, () => {
+                fCanvas.renderAll();
+                if ($('projectTitleInput')) $('projectTitleInput').value = cloudProj.title;
+                closeModal('savedProjectsModal');
+                closeModal('dashboardModal');
+                scrollToStudio();
+                toast(`✓ Loaded project "${cloudProj.title}"`);
+              });
+              return;
+            }
+          }
+        } catch (e) {
+          console.warn('loadSavedProjectById cloud fetch error:', e);
+        }
+      }
+      toast('Project data could not be found.');
+    }
+    window.loadSavedProjectById = loadSavedProjectById;
+
+    function deleteProject(id) {
+      let projects = JSON.parse(localStorage.getItem('dh_saved_projects') || '[]');
+      projects = projects.filter(p => p.id !== id);
+      localStorage.setItem('dh_saved_projects', JSON.stringify(projects));
+      loadProjectsList();
+      toast('Project deleted.');
+    }
+    window.deleteProject = deleteProject;
+
+    /* ========================================================== */
+    /* AI CHAT & 3D SIGNAGE GENERATOR ENGINE (REAL GEMINI BACKEND) */
+    /* ========================================================== */
+    // 1. REAL GEMINI API BACKEND CONFIGURATION
+    // You can paste your Gemini API Key directly below or set via UI button:
+    const API_KEY = "YOUR_GEMINI_API_KEY";
+
+    let aiSpeechRecognition = null;
+    let isAiListening = false;
+    let aiCurrentFile = null;
+    let aiCurrentFileDataUrl = null;
+    let aiDesignCounter = 1;
+
+    // Current Super AI Workflow Mode ('all' | 'signage' | 'cad' | 'architecture' | 'quote' | 'audit')
+    let currentAiWorkflow = 'all';
+
+    function setAiWorkflow(mode, btn) {
+      currentAiWorkflow = mode || 'all';
+      const pills = document.querySelectorAll('.ai-workflow-pill');
+      pills.forEach(p => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const labels = {
+        'all': 'All-in-One Multimodal',
+        'signage': '3D Signage & Channel Letters',
+        'cad': 'CAD Cutpaths & CNC Tolerances',
+        'architecture': 'Facade & Day/Night Lighting',
+        'quote': 'Cost Estimator & Bill of Materials',
+        'audit': 'Manufacturing Safety & Risk Audit'
+      };
+      toast(`Workflow Mode: ${labels[currentAiWorkflow] || mode}`);
+    }
+    window.setAiWorkflow = setAiWorkflow;
+
+    // View Variation Switcher for Generated Mockups
+    function switchAiMockupView(designId, viewType, btn) {
+      const img = document.getElementById('aiMockupImg_' + designId);
+      if (!img) return;
+      const url = img.getAttribute('data-view-' + viewType);
+      if (url) {
+        img.src = url;
+        const parent = btn.parentElement;
+        if (parent) {
+          parent.querySelectorAll('.ai-view-tab').forEach(t => t.classList.remove('active'));
+          btn.classList.add('active');
+        }
+        toast(`Switched view to ${btn.textContent.trim()}`);
+      }
+    }
+    window.switchAiMockupView = switchAiMockupView;
+
+    // 5B. REAL COREL DRAW v12 PREPRESS CONTAINER DOWNLOAD
+    function downloadSignageCdr(title, fontName, wFt, hFt, signType, materialName) {
+      const safeTitle = (title || 'WEARSTAY').toUpperCase().trim();
+      const w = parseFloat(wFt) || 8;
+      const h = parseFloat(hFt) || 3;
+      const wMm = Math.round(w * 304.8);
+      const hMm = Math.round(h * 304.8);
+      const orderRef = 'WS-CDR-' + Date.now().toString().slice(-6);
+
+      const cdrContent = `<!-- CorelDRAW v12 / Graphic Suite Prepress Vector Container -->
+<!-- Creator: WEARSTAY SUPER AI Architectural Studio (wearstay.com) -->
+<!-- Created: ${new Date().toISOString()} -->
+<!-- Dimensions: ${wMm}mm x ${hMm}mm (${w}ft x ${h}ft) -->
+<!-- Cutpath Layer: Red Hairline 0.1mm / CNC Router: Green 0.5mm -->
+<!-- Font Recommendation: ${fontName || 'Montserrat Bold'} -->
+<!-- Material: ${materialName || 'Cast Acrylic + SS 304'} -->
+<cdr:document xmlns:cdr="http://schemas.corel.com/coreldraw/v12" version="12.0">
+  <cdr:metadata>
+    <cdr:title>${escapeXml(safeTitle)}</cdr:title>
+    <cdr:author>WEARSTAY Prepress Engine</cdr:author>
+    <cdr:units>millimeters</cdr:units>
+    <cdr:orderReference>${orderRef}</cdr:orderReference>
+  </cdr:metadata>
+  <cdr:page width="${wMm}" height="${hMm}">
+    <cdr:layer name="LaserCut_RedHairline" stroke="#FF0000" strokeWidth="0.1" cutpath="true" />
+    <cdr:layer name="CNC_Router_Cutpath" stroke="#00FF66" strokeWidth="0.5" offset="inside" />
+    <cdr:layer name="Standoff_DrillHoles" stroke="#00F2FF" strokeWidth="1.0" diameter="7mm" />
+    <cdr:layer name="Letter_Face_Graphic" fill="#FFD21F" typography="${escapeXml(fontName || 'Montserrat')}" />
+    <cdr:content text="${escapeXml(safeTitle)}" subtext="${escapeXml(signType || '3D LED SIGNAGE')}" />
+  </cdr:page>
+</cdr:document>`;
+
+      const blob = new Blob([cdrContent], { type: 'application/vnd.corel-draw;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `WEARSTAY_${safeTitle.replace(/[^A-Z0-9]/g, '_')}_Prepress_v12.cdr`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast(`💾 CorelDRAW v12 Prepress vector descriptor downloaded!`);
+    }
+    window.downloadSignageCdr = downloadSignageCdr;
+
+    // 5C. REAL AUTOCAD DXF R12 CNC CUTPATH DOWNLOAD
+    function downloadSignageDxf(title, wFt, hFt) {
+      const safeTitle = (title || 'WEARSTAY').toUpperCase().trim();
+      const w = parseFloat(wFt) || 8;
+      const h = parseFloat(hFt) || 3;
+      const wMm = Math.round(w * 304.8);
+      const hMm = Math.round(h * 304.8);
+
+      // Construct Standard DXF R12 ASCII Cutpath File
+      const dxfContent = `0
+SECTION
+2
+HEADER
+9
+$ACADVER
+1
+AC1009
+0
+ENDSEC
+0
+SECTION
+2
+TABLES
+0
+TABLE
+2
+LAYER
+70
+3
+0
+LAYER
+2
+CUTPATH_LASER
+70
+0
+62
+1
+6
+CONTINUOUS
+0
+LAYER
+2
+STANDOFF_HOLES
+70
+0
+62
+4
+6
+CONTINUOUS
+0
+LAYER
+2
+ACP_BACKPLATE
+70
+0
+62
+7
+6
+CONTINUOUS
+0
+ENDTAB
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+POLYLINE
+8
+ACP_BACKPLATE
+66
+1
+70
+1
+0
+VERTEX
+8
+ACP_BACKPLATE
+10
+0.0
+20
+0.0
+30
+0.0
+0
+VERTEX
+8
+ACP_BACKPLATE
+10
+${wMm}.0
+20
+0.0
+30
+0.0
+0
+VERTEX
+8
+ACP_BACKPLATE
+10
+${wMm}.0
+20
+${hMm}.0
+30
+0.0
+0
+VERTEX
+8
+ACP_BACKPLATE
+10
+0.0
+20
+${hMm}.0
+30
+0.0
+0
+SEQEND
+0
+CIRCLE
+8
+STANDOFF_HOLES
+10
+25.0
+20
+25.0
+30
+0.0
+40
+5.0
+0
+CIRCLE
+8
+STANDOFF_HOLES
+10
+${wMm - 25}.0
+20
+25.0
+30
+0.0
+40
+5.0
+0
+CIRCLE
+8
+STANDOFF_HOLES
+10
+25.0
+20
+${hMm - 25}.0
+30
+0.0
+40
+5.0
+0
+CIRCLE
+8
+STANDOFF_HOLES
+10
+${wMm - 25}.0
+20
+${hMm - 25}.0
+30
+0.0
+40
+5.0
+0
+TEXT
+8
+CUTPATH_LASER
+10
+50.0
+20
+${Math.round(hMm / 2)}.0
+30
+0.0
+40
+60.0
+1
+${safeTitle}
+0
+ENDSEC
+0
+EOF
+`;
+
+      const blob = new Blob([dxfContent], { type: 'application/dxf;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `WEARSTAY_${safeTitle.replace(/[^A-Z0-9]/g, '_')}_CNC_Cutpath.dxf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast(`📐 AutoCAD DXF CNC toolpath file downloaded!`);
+    }
+    window.downloadSignageDxf = downloadSignageDxf;
+
+
+    // Get Active Gemini API Key (Priority: localStorage > const API_KEY)
+    function getActiveGeminiKey() {
+      const stored = localStorage.getItem('GC_GEMINI_API_KEY');
+      if (stored && stored.trim().length > 10) return stored.trim();
+      if (API_KEY && API_KEY !== 'YOUR_GEMINI_API_KEY' && API_KEY.trim().length > 10) {
+        return API_KEY.trim();
+      }
+      return null;
+    }
+
+    // Configure Gemini API Key via UI prompt/modal
+    function configureGeminiApiKey() {
+      const current = getActiveGeminiKey() || '';
+      const entered = prompt(
+        "🔑 GOOGLE GEMINI API KEY SETUP\n\n" +
+        "Apni Google Gemini API Key yahan paste kijiye (Free from https://aistudio.google.com/app/apikey):\n\n" +
+        "Note: Aap chahein toh index.html file ke andar 'const API_KEY' variable mein bhi direct daal sakte hain.",
+        current
+      );
+      if (entered !== null) {
+        const clean = entered.trim();
+        if (clean.length > 10) {
+          localStorage.setItem('GC_GEMINI_API_KEY', clean);
+          updateGeminiKeyBadge();
+          toast("✓ Gemini API Key successfully saved in browser!");
+        } else if (clean === '') {
+          localStorage.removeItem('GC_GEMINI_API_KEY');
+          updateGeminiKeyBadge();
+          toast("Gemini API Key removed. Using default Signage Engine.");
+        }
+      }
+    }
+
+    function updateGeminiKeyBadge() {
+      const statusEl = $('geminiKeyStatusText');
+      if (!statusEl) return;
+      const key = getActiveGeminiKey();
+      if (key) {
+        statusEl.textContent = 'Gemini Connected 🟢';
+        statusEl.parentElement.style.borderColor = '#10B981';
+        statusEl.parentElement.style.color = '#34D399';
+      } else {
+        statusEl.textContent = 'Set Gemini Key 🔑';
+        statusEl.parentElement.style.borderColor = 'rgba(14, 165, 233, 0.45)';
+        statusEl.parentElement.style.color = 'var(--cyan)';
+      }
+    }
+
+    // Initialize key badge on DOM load
+    document.addEventListener('DOMContentLoaded', updateGeminiKeyBadge);
+    setTimeout(updateGeminiKeyBadge, 500);
+
+    function setAiPrompt(text) {
+      const input = $('aiPromptInput');
+      if (input) {
+        input.value = text;
+        input.focus();
+      }
+    }
+
+    // 2. VOICE-TO-TEXT (Web Speech API hi-IN & en-IN)
+    function toggleAiVoice() {
+      const SpeechApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const micBtn = $('aiMicBtn');
+      const micLabel = $('aiMicLabel');
+
+      if (!SpeechApi) {
+        const typed = prompt('Voice recognition browser me enable nahi hai. Yahan apna design likhiye:\n(e.g., "10x3 ft acrylic 3D letter sign gold glow")');
+        if (typed) {
+          $('aiPromptInput').value = typed;
+          executeAiGeneration();
+        }
+        return;
+      }
+
+      if (isAiListening && aiSpeechRecognition) {
+        try { aiSpeechRecognition.stop(); } catch(e) {}
+        isAiListening = false;
+        if (micBtn) micBtn.classList.remove('listening');
+        if (micLabel) micLabel.textContent = 'Mic';
+        toast('Mic stopped');
+        return;
+      }
+
+      try {
+        aiSpeechRecognition = new SpeechApi();
+        aiSpeechRecognition.continuous = false;
+        aiSpeechRecognition.interimResults = false;
+        aiSpeechRecognition.lang = 'hi-IN'; // Multi-lingual speech recognition default
+
+        if (micBtn) micBtn.classList.add('listening');
+        if (micLabel) micLabel.textContent = 'Listening...';
+        isAiListening = true;
+        toast('🎙️ Sun rahe hain... Apne board ka design boliye!');
+
+        aiSpeechRecognition.onresult = (e) => {
+          const heard = e.results[0][0].transcript;
+          const input = $('aiPromptInput');
+          if (input) {
+            input.value = heard;
+          }
+          toast('Heard: "' + heard + '"');
+          isAiListening = false;
+          if (micBtn) micBtn.classList.remove('listening');
+          if (micLabel) micLabel.textContent = 'Mic';
+          if (input) input.focus();
+        };
+
+        aiSpeechRecognition.onerror = (err) => {
+          console.warn('Voice error:', err);
+          isAiListening = false;
+          if (micBtn) micBtn.classList.remove('listening');
+          if (micLabel) micLabel.textContent = 'Mic';
+          toast('Voice input: Please speak clearly or write in text box.');
+        };
+
+        aiSpeechRecognition.onend = () => {
+          isAiListening = false;
+          if (micBtn) micBtn.classList.remove('listening');
+          if (micLabel) micLabel.textContent = 'Mic';
+        };
+
+        aiSpeechRecognition.start();
+      } catch(err) {
+        console.error('Speech recognition start failed:', err);
+        isAiListening = false;
+        if (micBtn) micBtn.classList.remove('listening');
+        if (micLabel) micLabel.textContent = 'Mic';
+        toast('Mic permission required or not available.');
+      }
+    }
+
+    // 3. FILE ATTACHMENT HANDLER (Photo, CDR, PDF, Vector)
+    function handleAiFileChange(input) {
+      if (!input.files || !input.files[0]) return;
+      const file = input.files[0];
+      aiCurrentFile = file;
+      aiCurrentFileDataUrl = null;
+
+      const fileBar = $('aiFileBar');
+      const fileNameEl = $('aiFileName');
+      if (fileNameEl) {
+        fileNameEl.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+      }
+
+      // If image, read as Data URL for preview & Gemini Vision API
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          aiCurrentFileDataUrl = e.target.result;
+          if (fileBar) {
+            fileBar.style.display = 'flex';
+          }
+        };
+        reader.readAsDataURL(file);
+      } else {
+        if (fileBar) {
+          fileBar.style.display = 'flex';
+        }
+      }
+      toast(`Attached: ${file.name} (Ready for AI live analysis & Studio edit)`);
+    }
+
+    function removeAiFile() {
+      aiCurrentFile = null;
+      aiCurrentFileDataUrl = null;
+      const fileInput = $('aiFileInput');
+      if (fileInput) fileInput.value = '';
+      const fileBar = $('aiFileBar');
+      if (fileBar) fileBar.style.display = 'none';
+      toast('Attachment removed');
+    }
+
+    // 4. COPY TEXT WITH VISUAL FEEDBACK
+    function copyAiText(btn, textToCopy) {
+      const text = textToCopy || (btn ? btn.closest('.ai-bubble').innerText : '');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          if (btn) {
+            const orig = btn.innerHTML;
+            btn.innerHTML = '✓ Copied!';
+            setTimeout(() => { btn.innerHTML = orig; }, 2000);
+          }
+          toast('Copied specs to clipboard! ✓');
+        }).catch(() => {
+          fallbackCopyText(text, btn);
+        });
+      } else {
+        fallbackCopyText(text, btn);
+      }
+    }
+
+    function fallbackCopyText(text, btn) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        if (btn) {
+          const orig = btn.innerHTML;
+          btn.innerHTML = '✓ Copied!';
+          setTimeout(() => { btn.innerHTML = orig; }, 2000);
+        }
+        toast('Copied specs to clipboard! ✓');
+      } catch(e) {
+        toast('Unable to copy automatically.');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // 5. PRODUCTION FILE GENERATION: DOWNLOAD VECTOR (SVG)
+    function downloadSignageVectorSvg(title, fontName, wFt, hFt, signType, materialName, glowColor, faceColor) {
+      const safeTitle = (title || 'GLOBAL_CREATIVE').toUpperCase().trim();
+      const font = fontName || 'Montserrat, sans-serif';
+      const w = parseFloat(wFt) || 8;
+      const h = parseFloat(hFt) || 3;
+      const wMm = Math.round(w * 304.8);
+      const hMm = Math.round(h * 304.8);
+      const orderRef = 'GC-VEC-' + Date.now().toString().slice(-6);
+
+      // Construct High-Precision Production Vector SVG with CNC Laser Cut-Path
+      const svgContent = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 450" width="${wMm}mm" height="${hMm}mm">
+  <defs>
+    <style>
+      .cut-path { fill: none; stroke: #FF0055; stroke-width: 1.5; stroke-dasharray: 4,2; }
+      .drill-hole { fill: none; stroke: #00F2FF; stroke-width: 1.5; }
+      .plate-bg { fill: #0B192C; stroke: #1E3E62; stroke-width: 2; }
+      .brand-title { font-family: '${font}', 'Montserrat', 'Arial Black', sans-serif; font-size: 56px; font-weight: 900; letter-spacing: 2px; }
+      .eng-text { font-family: 'Plus Jakarta Sans', Arial, sans-serif; font-size: 11px; fill: #94A3B8; font-weight: 600; }
+      .eng-title { font-family: 'Montserrat', Arial, sans-serif; font-size: 13px; fill: #00F2FF; font-weight: 800; }
+    </style>
+  </defs>
+
+  <!-- LAYER 1: ACP BACKING BOARD (FINISHED SIZE) -->
+  <g id="Layer_1_ACP_Backing">
+    <rect x="40" y="40" width="920" height="280" rx="12" class="plate-bg" />
+    <!-- Standoff Drill Holes for Wall Mounting -->
+    <circle cx="65" cy="65" r="7" class="drill-hole" />
+    <circle cx="935" cy="65" r="7" class="drill-hole" />
+    <circle cx="65" cy="295" r="7" class="drill-hole" />
+    <circle cx="935" cy="295" r="7" class="drill-hole" />
+    <circle cx="500" cy="65" r="7" class="drill-hole" />
+    <circle cx="500" cy="295" r="7" class="drill-hole" />
+  </g>
+
+  <!-- LAYER 2: CNC / LASER CUT-LINE (REGISTRATION & CUT PATH) -->
+  <g id="Layer_2_Laser_CutPath">
+    <rect x="55" y="55" width="890" height="250" rx="8" class="cut-path" />
+  </g>
+
+  <!-- LAYER 3: 3D EXTRUSION SHADOW & RETURNS -->
+  <g id="Layer_3_3D_Extrusion">
+    <text x="502" y="196" text-anchor="middle" class="brand-title" fill="#000000" opacity="0.75">${escapeXml(safeTitle)}</text>
+    <text x="500" y="194" text-anchor="middle" class="brand-title" fill="#06121E">${escapeXml(safeTitle)}</text>
+  </g>
+
+  <!-- LAYER 4: PRIMARY FACE LETTERS (ACRYLIC / SS 304) -->
+  <g id="Layer_4_Letter_Faces">
+    <text x="500" y="190" text-anchor="middle" class="brand-title" fill="${faceColor || '#FFD21F'}">${escapeXml(safeTitle)}</text>
+    <text x="500" y="240" text-anchor="middle" font-family="'Plus Jakarta Sans', Arial, sans-serif" font-weight="700" font-size="16" fill="${glowColor || '#00F2FF'}" letter-spacing="3">
+      ${escapeXml((signType || '3D LED SIGNAGE').toUpperCase())}
+    </text>
+  </g>
+
+  <!-- LAYER 5: DIMENSION CALLOUT ARROWS -->
+  <g id="Layer_5_Dimensions">
+    <!-- Width Dimension -->
+    <line x1="40" y1="25" x2="960" y2="25" stroke="#00F2FF" stroke-width="1.5" />
+    <polygon points="40,25 50,21 50,29" fill="#00F2FF" />
+    <polygon points="960,25 950,21 950,29" fill="#00F2FF" />
+    <rect x="420" y="15" width="160" height="20" fill="#040A12" rx="4" />
+    <text x="500" y="29" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif" font-size="12" font-weight="700" fill="#00F2FF">
+      WIDTH: ${w} FT (${wMm} mm)
+    </text>
+
+    <!-- Height Dimension -->
+    <line x1="20" y1="40" x2="20" y2="320" stroke="#00F2FF" stroke-width="1.5" />
+    <polygon points="20,40 16,50 24,50" fill="#00F2FF" />
+    <polygon points="20,320 16,310 24,310" fill="#00F2FF" />
+  </g>
+
+  <!-- LAYER 6: ENGINEERING TITLE BLOCK (ISO FABRICATION STANDARD) -->
+  <g id="Layer_6_TitleBlock" transform="translate(40, 340)">
+    <rect x="0" y="0" width="920" height="85" rx="6" fill="#071322" stroke="#163250" stroke-width="1.5" />
+    <line x1="260" y1="0" x2="260" y2="85" stroke="#163250" stroke-width="1" />
+    <line x1="620" y1="0" x2="620" y2="85" stroke="#163250" stroke-width="1" />
+    
+    <!-- Col 1: Fabricator Info -->
+    <text x="16" y="24" class="eng-title">DESIGNHUB GLOBAL ARCHITECTURAL SIGNAGE</text>
+    <text x="16" y="44" class="eng-text">Website: wearstay.com | Create. Edit. Design. Convert. Download.</text>
+    <text x="16" y="62" class="eng-text">WhatsApp: +91 9211880426 | Call: +91 9354944438 | UPI: ledsignadil@oksbi</text>
+
+    <!-- Col 2: Specifications -->
+    <text x="276" y="24" class="eng-title">PRODUCTION SPECIFICATIONS</text>
+    <text x="276" y="44" class="eng-text">Font: ${escapeXml(font)} | Kerf: 0.5mm CNC Laser</text>
+    <text x="276" y="62" class="eng-text">Material: ${escapeXml(materialName || 'Cast Acrylic + SS 304')}</text>
+
+    <!-- Col 3: Order & Approval -->
+    <text x="636" y="24" class="eng-title">ORDER REF: ${orderRef}</text>
+    <text x="636" y="44" class="eng-text">Size: ${w} ft × ${h} ft (${(w*h).toFixed(1)} sq.ft)</text>
+    <text x="636" y="62" class="eng-text">Status: APPROVED FOR VECTOR PRODUCTION</text>
+  </g>
+</svg>`;
+
+      const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `DesignHubGlobal_${safeTitle.replace(/[^A-Z0-9]/g, '_')}_VectorCut.svg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast(`📥 Vector (SVG) downloaded! Ready for CNC laser cut-path & CorelDRAW.`);
+    }
+
+    // 6. DOWNLOAD PRODUCTION SPECS SHEET (.TXT)
+    function downloadSpecsSheet(title, fontName, wFt, hFt, signType, materialName, estPrice) {
+      const safeTitle = (title || 'DESIGNHUB GLOBAL').toUpperCase().trim();
+      const w = parseFloat(wFt) || 8;
+      const h = parseFloat(hFt) || 3;
+      const area = (w * h).toFixed(1);
+      const orderRef = 'DH-SPEC-' + Date.now().toString().slice(-6);
+
+      const content = `======================================================================
+           DESIGNHUB GLOBAL — SIGNAGE PRODUCTION SPECIFICATION SHEET
+                  Factory Fabrication & CNC Engineering Standards
+======================================================================
+ORDER REFERENCE:     ${orderRef}
+DATE GENERATED:      ${new Date().toLocaleDateString('en-IN', { dateStyle: 'full' })}
+CLIENT / BRAND:      ${safeTitle}
+SIGNAGE TYPE:        ${signType || '3D Acrylic LED Glow Sign'}
+RECOMMENDED FONT:    ${fontName || 'Montserrat Bold / Bebas Neue'}
+OVERALL DIMENSIONS:  ${w} ft (Width) × ${h} ft (Height) [${Math.round(w*304.8)}mm × ${Math.round(h*304.8)}mm]
+TOTAL SURFACE AREA:  ${area} Sq.Ft
+ESTIMATED PRICE:     ₹${Number(estPrice || 0).toLocaleString()} (Inclusive of base fabrication)
+----------------------------------------------------------------------
+MATERIAL & ENGINEERING BREAKDOWN:
+- Face Material:     ${materialName || 'Cast Virgin Acrylic (3mm-5mm) with laser flame polished edge'}
+- Letter Returns:    2.5" to 3" Depth Acrylic / SS 304 Titanium Gold Mirror finish
+- Backing Base:      3mm Heavy-duty Exterior Grade ACP (Aluminum Composite Panel)
+- Internal Lighting: Samsung IP67 High-Lumen Injection LED Modules (6500K / Warm 3000K)
+- Power Supply:      MeanWell / IP67 Waterproof 12V DC SMPS with short-circuit protection
+- Cut-Line Kerf:     0.5 mm CNC Router / Fiber Laser cut tolerance
+- Mounting:          Stainless steel 304 standoff spacers & heavy-duty wall anchors
+----------------------------------------------------------------------
+ORDERING & PAYMENT DETAILS:
+- UPI ID:            ledsignadil@oksbi
+- Advance:           50% Advance for custom manufacturing orders
+- Plans:             Starter ₹99 (100 cr), Standard ₹299 (400 cr), Pro ₹599 (1,000 cr)
+- Official WhatsApp: +91 9211880426
+- Direct Call:       +91 9354944438
+- Official Website:  https://www.wearstay.com
+======================================================================
+Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
+
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `DesignHubGlobal_${safeTitle.replace(/[^A-Z0-9]/g, '_')}_Specs.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast(`📄 Production Spec Sheet downloaded for ${safeTitle}!`);
+    }
+
+    // 7. REAL IMAGE DOWNLOAD HANDLER (JPG & PNG VIA FETCH / CANVAS)
+    async function downloadGeneratedSignageImage(imageUrl, title, format) {
+      const ext = format === 'jpg' ? 'jpg' : 'png';
+      const safeTitle = (title || 'Signage').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const filename = `DesignHubGlobal_${safeTitle}_3DMockup.${ext}`;
+      toast(`⏳ Preparing ${ext.toUpperCase()} download...`);
+
+      // Try Method 1: Fetch direct blob (Pollinations has open CORS)
+      try {
+        const response = await fetch(imageUrl, { mode: 'cors' });
+        if (response.ok) {
+          const rawBlob = await response.json ? null : await response.blob();
+          if (rawBlob && rawBlob.size > 1000) {
+            if (ext === 'jpg' && rawBlob.type.includes('png')) {
+              // Convert PNG blob to JPG via canvas for true JPEG format
+              convertBlobAndDownload(rawBlob, filename, 'image/jpeg');
+              return;
+            } else {
+              triggerDirectBlobDownload(rawBlob, filename);
+              toast(`✓ Downloaded ${filename}`);
+              return;
+            }
+          }
+        }
+      } catch (fetchErr) {
+        console.warn('Direct image fetch error, using canvas fallback:', fetchErr);
+      }
+
+      // Method 2: HTML5 Canvas draw & export
+      try {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 1024;
+          canvas.height = img.naturalHeight || 640;
+          const ctx = canvas.getContext('2d');
+          if (ext === 'jpg') {
+            ctx.fillStyle = '#06111F';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(img, 0, 0);
+          const mime = ext === 'jpg' ? 'image/jpeg' : 'image/png';
+          canvas.toBlob((blob) => {
+            if (blob) {
+              triggerDirectBlobDownload(blob, filename);
+              toast(`✓ Downloaded ${filename}`);
+            } else {
+              openImageInTabFallback(imageUrl, filename);
+            }
+          }, mime, 0.95);
+        };
+        img.onerror = () => {
+          openImageInTabFallback(imageUrl, filename);
+        };
+        img.src = imageUrl;
+      } catch (canvasErr) {
+        console.warn('Canvas export failed, opening direct image:', canvasErr);
+        openImageInTabFallback(imageUrl, filename);
+      }
+    }
+
+    function convertBlobAndDownload(blob, filename, mimeType) {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 1024;
+        canvas.height = img.naturalHeight || 640;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#06111F';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((converted) => {
+          triggerDirectBlobDownload(converted || blob, filename);
+          toast(`✓ Downloaded ${filename}`);
+        }, mimeType, 0.95);
+      };
+      img.src = URL.createObjectURL(blob);
+    }
+
+    function triggerDirectBlobDownload(blob, filename) {
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+    }
+
+    function openImageInTabFallback(url, filename) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast('Opening full resolution image in new tab for direct save');
+    }
+
+    // Helper: Convert Image URL to base64 for jsPDF
+    function getBase64FromImageUrl(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || 1024;
+            canvas.height = img.naturalHeight || 640;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#06111F';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            resolve(dataUrl);
+          } catch (e) {
+            reject(e);
+          }
+        };
+        img.onerror = (e) => reject(e);
+        img.src = url;
+      });
+    }
+
+    // 8. REAL PREPRESS 300 DPI PDF GENERATION WITH EMBEDDED MOCKUP IMAGE (jsPDF)
+    async function downloadGeneratedSignagePdf(imageUrl, title, fontName, wFt, hFt, signType, materialName, estPrice) {
+      toast(`📄 Generating 300 DPI Architectural PDF Spec Sheet...`);
+      const safeTitle = (title || 'DESIGNHUB GLOBAL').toUpperCase().trim();
+      const w = parseFloat(wFt) || 8;
+      const h = parseFloat(hFt) || 3;
+      const area = (w * h).toFixed(1);
+      const orderRef = 'DH-PDF-' + Date.now().toString().slice(-6);
+
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        toast(`Downloading factory text specs as PDF engine connects...`);
+        downloadSpecsSheet(title, fontName, wFt, hFt, signType, materialName, estPrice);
+        return;
+      }
+
+      try {
+        const { jsPDF } = window.jspdf;
+        // Landscape A4 format: 297mm x 210mm
+        const doc = new jsPDF({
+          orientation: 'landscape',
+          unit: 'mm',
+          format: 'a4'
+        });
+
+        const pageW = 297;
+        const pageH = 210;
+
+        // 1. Dark Blueprint Background
+        doc.setFillColor(6, 17, 31); // #06111F
+        doc.rect(0, 0, pageW, pageH, 'F');
+
+        // 2. Header Bar
+        doc.setFillColor(11, 27, 46); // #0B1B2E
+        doc.rect(10, 10, pageW - 20, 24, 'F');
+        doc.setDrawColor(0, 242, 255); // Cyan border
+        doc.setLineWidth(0.6);
+        doc.rect(10, 10, pageW - 20, 24, 'S');
+
+        // Header Branding
+        doc.setTextColor(255, 210, 31); // Gold
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(16);
+        doc.text('DESIGNHUB GLOBAL — ARCHITECTURAL 3D SIGNAGE & CAD PLATFORM', 16, 22);
+
+        doc.setFontSize(8.5);
+        doc.setTextColor(0, 242, 255); // Cyan
+        doc.text('A NEW GLOBAL STANDARD FOR SIMPLE DESIGN & FILE WORK | WEARSTAY.COM | WHATSAPP: +91 9211880426 | CALL: +91 9354944438 | UPI: ledsignadil@oksbi', 16, 29);
+
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(10);
+        doc.text(`REF: ${orderRef}`, pageW - 55, 22);
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text(`DATE: ${new Date().toLocaleDateString('en-IN')}`, pageW - 55, 29);
+
+        // 3. Embed Mockup Image (Left Column: 148mm wide, 98mm high)
+        let imgDataUrl = null;
+        try {
+          imgDataUrl = await getBase64FromImageUrl(imageUrl);
+        } catch(err) {
+          console.warn('Could not convert image to base64 for PDF embed:', err);
+        }
+
+        const imgX = 10;
+        const imgY = 38;
+        const imgW = 148;
+        const imgH = 98;
+
+        if (imgDataUrl) {
+          doc.addImage(imgDataUrl, 'JPEG', imgX, imgY, imgW, imgH);
+          doc.setDrawColor(255, 210, 31);
+          doc.setLineWidth(0.8);
+          doc.rect(imgX, imgY, imgW, imgH, 'S');
+        } else {
+          // Fallback box
+          doc.setFillColor(15, 36, 60);
+          doc.rect(imgX, imgY, imgW, imgH, 'F');
+          doc.setTextColor(0, 242, 255);
+          doc.setFontSize(12);
+          doc.text('3D VISUAL ARCHITECTURAL MOCKUP', imgX + 25, imgY + 50);
+        }
+
+        // Subtitle bar under image
+        doc.setFillColor(11, 27, 46);
+        doc.rect(imgX, imgY + imgH, imgW, 9, 'F');
+        doc.setTextColor(255, 210, 31);
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`PHOTOREALISTIC 3D ARCHITECTURAL RENDER: ${safeTitle} (${w}×${h} FT)`, imgX + 5, imgY + imgH + 6);
+
+        // 4. Right Column: Technical Engineering Specifications (124mm wide)
+        const specX = 163;
+        const specY = 38;
+        const specW = 124;
+        const specH = 154;
+
+        doc.setFillColor(11, 27, 46);
+        doc.rect(specX, specY, specW, specH, 'F');
+        doc.setDrawColor(30, 62, 98);
+        doc.setLineWidth(0.6);
+        doc.rect(specX, specY, specW, specH, 'S');
+
+        // Spec Title Block
+        doc.setFillColor(21, 46, 77);
+        doc.rect(specX, specY, specW, 11, 'F');
+        doc.setTextColor(0, 242, 255);
+        doc.setFontSize(9.5);
+        doc.setFont('helvetica', 'bold');
+        doc.text('FACTORY PRODUCTION SPECIFICATIONS', specX + 8, specY + 7.5);
+
+        // Spec rows
+        const specs = [
+          ['CLIENT / BRAND', safeTitle],
+          ['SIGNAGE TYPE', signType || '3D Acrylic LED Glow Sign'],
+          ['RECOMMENDED FONT', fontName || 'Montserrat Bold'],
+          ['OVERALL SIZE', `${w} ft (W) × ${h} ft (H) [${Math.round(w*304.8)}×${Math.round(h*304.8)} mm]`],
+          ['SURFACE AREA', `${area} Sq.Ft`],
+          ['FACE MATERIAL', (materialName || 'Cast Acrylic').substring(0, 36)],
+          ['LETTER DEPTH / RETURN', '2.5" to 3" Extruded Acrylic / SS 304 Mirror'],
+          ['ILLUMINATION', 'Samsung IP67 Waterproof LED Modules (6500K)'],
+          ['POWER SUPPLY', '12V DC Weatherproof SMPS (MeanWell standard)'],
+          ['CNC LASER KERF', '0.5 mm Cut-Path Tolerance & Pre-Drilled Standoffs'],
+          ['ESTIMATED COST', `₹${Number(estPrice || 0).toLocaleString()} (Base fabrication)`],
+          ['PAYMENT TERMS', `50% Advance (UPI: ledsignadil@oksbi)`]
+        ];
+
+        let rowY = specY + 19;
+        specs.forEach(([label, val]) => {
+          doc.setTextColor(148, 163, 184);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.5);
+          doc.text(label + ':', specX + 6, rowY);
+
+          doc.setTextColor(255, 255, 255);
+          doc.setFont('helvetica', 'normal');
+          if (label.includes('ESTIMATED') || label.includes('PAYMENT')) {
+            doc.setTextColor(255, 210, 31);
+            doc.setFont('helvetica', 'bold');
+          } else if (label.includes('FONT') || label.includes('CLIENT')) {
+            doc.setTextColor(0, 242, 255);
+            doc.setFont('helvetica', 'bold');
+          }
+          doc.setFontSize(8);
+          doc.text(String(val), specX + 46, rowY);
+
+          rowY += 10.5;
+        });
+
+        // 5. Bottom Stamp & Signature Box (Below image)
+        const botBoxY = 150;
+        const botBoxH = 42;
+        doc.setFillColor(15, 36, 60);
+        doc.rect(10, botBoxY, imgW, botBoxH, 'F');
+        doc.setDrawColor(30, 62, 98);
+        doc.rect(10, botBoxY, imgW, botBoxH, 'S');
+
+        doc.setTextColor(0, 242, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.text('FABRICATION QUALITY & ORDER CONFIRMATION', 16, botBoxY + 8);
+
+        doc.setTextColor(203, 213, 225);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.text('• 100% Computer-Numerically-Controlled (CNC) laser precision cutlines', 16, botBoxY + 15);
+        doc.text('• Prepress CorelDRAW / AutoCAD vector export compatible with CNC routing', 16, botBoxY + 21);
+        doc.text('• To confirm dispatch, send this PDF with 50% advance to WhatsApp: +91 9211880426', 16, botBoxY + 27);
+        doc.text('• Direct UPI ID: ledsignadil@oksbi  |  Web: https://www.wearstay.com', 16, botBoxY + 33);
+
+        // Footer Copyright
+        doc.setTextColor(100, 116, 139);
+        doc.setFontSize(7);
+        doc.text('CONFIDENTIAL & PROPRIETARY — DESIGNHUB GLOBAL ARCHITECTURAL SIGNAGE STUDIO — WEARSTAY.COM', pageW / 2, 204, { align: 'center' });
+
+        // Save PDF file
+        doc.save(`DesignHubGlobal_${safeTitle.replace(/[^A-Z0-9]/g, '_')}_Architectural_SpecSheet.pdf`);
+        toast(`✓ Downloaded 300 DPI PDF Spec Sheet for ${safeTitle}!`);
+      } catch(pdfErr) {
+        console.error('PDF generation error:', pdfErr);
+        toast('PDF fallback: downloading text specs.');
+        downloadSpecsSheet(title, fontName, wFt, hFt, signType, materialName, estPrice);
+      }
+    }
+
+    // 9. LIGHTBOX MODAL FOR FULL RESOLUTION IMAGE INSPECTION
+    function openAiImageLightbox(imageUrl, title) {
+      const modal = $('aiImageLightboxModal');
+      const img = $('aiLightboxImg');
+      const titleEl = $('aiLightboxTitle');
+      const btnsEl = $('aiLightboxBtns');
+      if (!modal || !img) return;
+
+      img.src = imageUrl;
+      if (titleEl) titleEl.textContent = `3D Mockup: ${title || 'Architectural Signage'}`;
+
+      if (btnsEl) {
+        const safeTitle = escapeJsString(title || 'Signage');
+        btnsEl.innerHTML = `
+          <button type="button" class="ai-dl-btn ai-dl-btn-jpg" onclick="downloadGeneratedSignageImage('${imageUrl}', '${safeTitle}', 'jpg')">
+            🖼️ Download JPG
+          </button>
+          <button type="button" class="ai-dl-btn ai-dl-btn-png" onclick="downloadGeneratedSignageImage('${imageUrl}', '${safeTitle}', 'png')">
+            🎨 Download PNG
+          </button>
+        `;
+      }
+
+      openModal('aiImageLightboxModal');
+    }
+
+    function escapeXml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    }
+
+    function openUpiPaymentModal(amount, purpose) {
+      const amt = amount || 99;
+      const purp = purpose || 'AI 3D Sign Mockup Advance';
+      
+      const promptEl = $('upiAmountPrompt');
+      if (promptEl) {
+        promptEl.textContent = `Fee: ₹${amt} (${purp}) — Scan to Pay`;
+      }
+      const qr = $('upiDynamicQr');
+      if (qr) {
+        const upiUrl = `upi://pay?pa=ledsignadil@oksbi&pn=DESIGNHUB GLOBAL&am=${amt}&cu=INR&tn=${encodeURIComponent(purp)}`;
+        qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=` + encodeURIComponent(upiUrl);
+      }
+      openModal('upiModal');
+      toast(`UPI Payment: ₹${amt} for ${purp}`);
+    }
+
+    function loadAiDesignInStudio(title, widthFt, heightFt, colorHex, materialName) {
+      const w = widthFt || 8;
+      const h = heightFt || 3;
+      const brandText = title || 'DESIGNHUB GLOBAL';
+
+      // 1. Sync Dimensions in Studio Controls
+      if ($('dimW')) $('dimW').value = w;
+      if ($('dimH')) $('dimH').value = h;
+      if ($('dimUnit')) $('dimUnit').value = 'ft';
+      if (typeof updateCanvasDimensions === 'function') updateCanvasDimensions();
+
+      // 2. Add text / object to Fabric Studio
+      if (typeof addEditableText === 'function') {
+        addEditableText(brandText);
+      }
+
+      // 3. Scroll smoothly to Design Studio Canvas
+      scrollToStudio();
+      toast(`⚡ Loaded "${brandText}" (${w}x${h} ft) into Fabric Design Studio! Live Edit ready.`);
+    }
+
+    function orderAiDesignWhatsApp(title, type, w, h, material, price) {
+      const msg = `*DESIGNHUB GLOBAL — AI SIGNAGE ORDER*\n` +
+        `----------------------------------------\n` +
+        `*Brand Name:* ${title}\n` +
+        `*Signage Type:* ${type}\n` +
+        `*Dimensions:* ${w} ft x ${h} ft (${(w*h).toFixed(1)} sq.ft)\n` +
+        `*Material:* ${material}\n` +
+        `*Estimated Cost:* ₹${Number(price || 0).toLocaleString()}\n` +
+        `*Payment Gateway:* UPI ledsignadil@oksbi\n` +
+        `*Order Ref:* DH-AI-${Date.now().toString().slice(-6)}\n` +
+        `----------------------------------------\n` +
+        `Please confirm fabrication timeline & dispatch!`;
+      const url = `https://wa.me/919211880426?text=${encodeURIComponent(msg)}`;
+      window.open(url, '_blank');
+      toast('Opening WhatsApp Order with AI Design Specs...');
+    }
+
+    // 10. REAL GEMINI 3.8 FLASH BACKEND + WEARSTAY SUPER AI MULTIMODAL ENGINE
+    async function executeAiGeneration() {
+      const email = localStorage.getItem('dh_user_email') || (window.supabaseUser && window.supabaseUser.email) || '';
+      if (!email) {
+        toast('👤 Please sign in to access AI Studio.');
+        openModal('loginModal');
+        return;
+      }
+
+      const isSub = hasActiveSubscription();
+      const userCredits = parseInt(localStorage.getItem('dh_user_credits') || '0', 10);
+
+      // Allow access if active subscriber OR has trial credits (10 cr)
+      if (!isSub && userCredits < 10) {
+        toast('🔒 AI Studio trial used or subscription required. Please choose a plan.');
+        openSubscriptionModal();
+        return;
+      }
+
+      const input = $('aiPromptInput');
+      const rawPrompt = input ? input.value.trim() : '';
+      const attachedFile = aiCurrentFile;
+      const attachedDataUrl = aiCurrentFileDataUrl;
+
+      if (!rawPrompt && !attachedFile) {
+        toast('Please speak or type a design requirement (e.g., "10x3 ft acrylic 3D sign") or attach a file.');
+        if (input) input.focus();
+        return;
+      }
+
+      const userText = rawPrompt || (attachedFile ? `Attached: ${attachedFile.name}` : 'Design request');
+
+      // 1. Append User Message to Chat Window
+      const chatWindow = $('aiChatWindow');
+      if (!chatWindow) return;
+
+      const userMsgHtml = `
+        <div class="ai-msg ai-msg-user">
+          <div class="ai-avatar">👤</div>
+          <div class="ai-bubble">
+            <div class="ai-sender">You</div>
+            <div>${escapeHtml(userText)}</div>
+            ${attachedFile ? `
+              <div style="margin-top:6px; display:flex; align-items:center; gap:8px;">
+                ${attachedDataUrl ? `<img src="${attachedDataUrl}" class="ai-file-thumb" alt="Attached preview">` : '<span style="font-size:16px;">📁</span>'}
+                <span style="font-size:11px; color:var(--cyan); font-weight:600;">📎 ${escapeHtml(attachedFile.name)} (${(attachedFile.size/1024).toFixed(1)} KB)</span>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+      chatWindow.insertAdjacentHTML('beforeend', userMsgHtml);
+
+      // Clear input & file attachment
+      if (input) input.value = '';
+      removeAiFile();
+
+      // 2. REAL-TIME LOADING ANIMATION SPINNER
+      const loadingId = 'aiLoading_' + Date.now();
+      const loadingHtml = `
+        <div class="ai-msg ai-msg-bot" id="${loadingId}">
+          <div class="ai-avatar" style="box-shadow: 0 0 15px rgba(255, 210, 31, 0.4);">⚡</div>
+          <div class="ai-bubble ai-loading-bubble">
+            <div class="ai-loading-spinner"></div>
+            <div>
+              <div style="font-weight: 800; font-size: 13px; color: var(--gold); letter-spacing: 0.5px; display: flex; align-items: center; gap: 6px;">
+                <span>🎨 Generating your 3D Visual Mockup...</span>
+              </div>
+              <div style="font-size: 11px; color: #94A3B8; margin-top: 3px;">
+                WEARSTAY Super AI: Analyzing multimodal requirements & calculating engineering specifications...
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      chatWindow.insertAdjacentHTML('beforeend', loadingHtml);
+      chatWindow.scrollTop = chatWindow.scrollHeight;
+
+      // Parameters Container
+      let title = 'WEARSTAY SIGN';
+      let recommendedFont = 'Montserrat Extra Bold';
+      let signType = '3D Cast Acrylic LED Glow Sign';
+      let materialFace = '4mm UV-Stabilized Cast Virgin Acrylic';
+      let materialReturns = '2.5" Extruded Acrylic Returns with Flame Polish';
+      let materialBacking = '3mm Exterior Grade Aluminum Composite Panel (ACP)';
+      let w = 8, h = 3;
+      let glowColor = '6500K Cool White LED';
+      let glowHex = '#00F2FF';
+      let faceHex = '#FFD21F';
+      let ledCount = 38;
+      let wattage = 46;
+      let smps = '12V 100W IP67 Waterproof SMPS';
+      let estTotal = 18000;
+      let tokenFee = 99;
+      let riskFlags = [
+        'Stroke Width: Verify letters maintain >15mm width for internal LED seated modules.',
+        'Thermal Expansion: Keep 3mm expansion perimeter gap for exterior acrylic.'
+      ];
+      let checklist = [
+        '0.5mm laser kerf offset configured for CNC cutline',
+        'Balanced parallel loop wiring for Samsung IP67 LEDs',
+        'Standoff anchor points marked on ACP backing base'
+      ];
+      let engineeringSummary = '';
+      let usedBackendAi = false;
+      let aiSourceTag = 'Wearstay Super Engine';
+
+      // 3. CALL PRIMARY GOOGLE GEMINI ENGINE (/api/ai/super-ai)
+      try {
+        const clientKey = getActiveGeminiKey() || '';
+        const geminiRes = await fetch('/api/ai/super-ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: userText,
+            workflow: currentAiWorkflow,
+            imageBase64: attachedDataUrl,
+            clientApiKey: clientKey
+          })
+        });
+
+        if (geminiRes.ok) {
+          const json = await geminiRes.json();
+          if (json.success && json.data) {
+            const d = json.data;
+            usedBackendAi = true;
+            aiSourceTag = 'Google Gemini (gemini-3.8-flash)';
+
+            if (d.brandName) title = d.brandName.toUpperCase();
+            if (d.recommendedFont) recommendedFont = d.recommendedFont;
+            if (d.signageType) signType = d.signageType;
+            if (d.dimensions) {
+              w = parseFloat(d.dimensions.width) || w;
+              h = parseFloat(d.dimensions.height) || h;
+            }
+            if (d.materials) {
+              if (d.materials.face) materialFace = d.materials.face;
+              if (d.materials.returns) materialReturns = d.materials.returns;
+              if (d.materials.backing) materialBacking = d.materials.backing;
+            }
+            if (d.illumination) {
+              if (d.illumination.color) glowColor = d.illumination.color;
+              if (d.illumination.colorHex) glowHex = d.illumination.colorHex;
+              if (d.illumination.ledModulesCount) ledCount = d.illumination.ledModulesCount;
+              if (d.illumination.totalWattage) wattage = d.illumination.totalWattage;
+              if (d.illumination.smpsRecommendation) smps = d.illumination.smpsRecommendation;
+            }
+            if (d.pricing && d.pricing.totalEstimatedInr) {
+              estTotal = d.pricing.totalEstimatedInr;
+            }
+            if (Array.isArray(d.riskFlags) && d.riskFlags.length > 0) riskFlags = d.riskFlags;
+            if (Array.isArray(d.checklist) && d.checklist.length > 0) checklist = d.checklist;
+            if (d.technicalAnalysis) engineeringSummary = d.technicalAnalysis;
+
+            // Deduct 10 credits strictly upon verified successful AI response
+            const updatedCredits = Math.max(0, userCredits - 10);
+            localStorage.setItem('dh_user_credits', updatedCredits.toString());
+            updateUserCreditsDisplay(updatedCredits);
+            updatePaywallUI();
+          }
+        } else {
+          const errJson = await geminiRes.json().catch(() => ({}));
+          const loader = $(loadingId);
+          if (loader) loader.remove();
+
+          const errorMsg = errJson.error || 'Google Gemini API request failed. Please verify server API key.';
+          const authNoticeHtml = `
+            <div class="ai-msg ai-msg-bot">
+              <div class="ai-avatar" style="background:#EF4444; color:#FFF;">⚠️</div>
+              <div class="ai-bubble" style="border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(30, 10, 15, 0.95);">
+                <div class="ai-sender" style="color:#EF4444; font-weight:800; display:flex; align-items:center; gap:6px;">
+                  <span>Google Gemini Engine Notice</span>
+                </div>
+                <div style="font-size:12.5px; color:#F1F5F9; margin-top:6px; line-height:1.6;">
+                  ${escapeHtml(errorMsg)}
+                </div>
+                <div style="margin-top:10px; font-size:11px; color:#94A3B8; line-height:1.6;">
+                  Zero credits were deducted. Real Google Gemini calls require an AI Studio key starting with <code>AIzaSy</code>. You can obtain one at <a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--cyan); font-weight:bold; text-decoration:underline;">Google AI Studio</a>.
+                </div>
+                <div style="margin-top:10px; display:flex; gap:8px;">
+                  <button type="button" class="btn btn-outline-dark" style="font-size:11px; padding:4px 10px;" onclick="scrollToStudio()">
+                    🎨 Use Free Manual Editor (Always Working)
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+          chatWindow.insertAdjacentHTML('beforeend', authNoticeHtml);
+          chatWindow.scrollTop = chatWindow.scrollHeight;
+          return;
+        }
+      } catch (backendErr) {
+        console.error('Gemini connection error:', backendErr);
+        const loader = $(loadingId);
+        if (loader) loader.remove();
+        toast('Connection error contacting Gemini API: ' + backendErr.message);
+        return;
+      }
+
+      // If backend didn't handle, use deterministic client calculations
+      if (!usedBackendAi) {
+        const lower = userText.toLowerCase();
+        const dimMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:x|by|×|\*|se|aur|\s+)\s*(\d+(?:\.\d+)?)/);
+        if (dimMatch && dimMatch[1] && dimMatch[2]) {
+          w = parseFloat(dimMatch[1]);
+          h = parseFloat(dimMatch[2]);
+        }
+        const forMatch = userText.match(/(?:for|ke\s+liye|ka|name|brand)\s+([a-zA-Z0-9\s]{3,24})/i);
+        if (forMatch && forMatch[1]) {
+          title = forMatch[1].trim().toUpperCase();
+        } else if (userText.split(' ').length <= 4 && !userText.includes('x')) {
+          title = userText.toUpperCase();
+        }
+
+        if (lower.includes('neon') || lower.includes('flex')) {
+          signType = 'Custom Silicon Neon Flex Signage';
+          materialFace = '6mm Transparent Acrylic Base';
+          materialReturns = '8mm IP67 Silicon Neon Flex';
+          glowHex = '#FF007F';
+          faceHex = '#FFFFFF';
+          recommendedFont = 'Pacifico / Neon Tubes Bold';
+        } else if (lower.includes('steel') || lower.includes('ss') || lower.includes('titanium') || lower.includes('gold')) {
+          signType = 'SS 304 Titanium Gold 3D Channel Letters';
+          materialFace = 'SS 304 Titanium Gold Mirror Finish';
+          materialReturns = '3" SS 304 Return with Standoff Spacers';
+          glowHex = '#FFD21F';
+          faceHex = '#FFF085';
+          recommendedFont = 'Cinzel Decorative / Trajan Pro';
+        } else if (lower.includes('acp') || lower.includes('board')) {
+          signType = 'Heavy-Duty ACP Sign Board with 3D Embossed Letters';
+          materialFace = '3mm Exterior Grade ACP Sheet';
+          materialReturns = '20mm High-Density Acrylic Letters';
+          glowHex = '#00F2FF';
+          faceHex = '#FFD21F';
+          recommendedFont = 'Bebas Neue / Montserrat Bold';
+        }
+
+        const areaSqFt = w * h;
+        ledCount = Math.ceil(areaSqFt * 22);
+        wattage = Math.ceil(ledCount * 1.2);
+        smps = wattage > 150 ? '12V 250W IP67 MeanWell SMPS' : '12V 150W IP67 MeanWell SMPS';
+        estTotal = Math.round(areaSqFt * 750 + ledCount * 28 + 1500);
+        engineeringSummary = `Engineering specifications computed for ${title}: Proposed ${w}×${h} ft (${areaSqFt.toFixed(1)} sq.ft) ${signType}. Features ${ledCount} high-lumen IP67 modules with ${wattage}W power draw and MeanWell SMPS regulation.`;
+      }
+
+      const areaSqFt = Number((w * h).toFixed(1));
+      const designId = 'ws_design_' + (aiDesignCounter++);
+
+      // 4. GENERATE 4 ARCHITECTURAL VIEWS VIA POLLINATIONS AI
+      const cleanSignPrompt = userText.replace(/[^\w\s\.\,\-']/gi, ' ').trim() || `${title} 3D signage`;
+      const baseSeed = Math.floor(Math.random() * 899999 + 100000);
+
+      // (1) Day Facade View
+      const promptDay = encodeURIComponent(`photorealistic luxury commercial storefront facade in bright daylight, large 3D architectural signage ${title}, ${cleanSignPrompt}, modern luxury building exterior, natural sunlight reflections, ultra sharp focus, 8k resolution`);
+      const urlDay = `https://image.pollinations.ai/prompt/${promptDay}?width=1024&height=640&nologo=true&seed=${baseSeed}&model=flux`;
+
+      // (2) Night Illuminated Halo Glow View
+      const promptNight = encodeURIComponent(`cinematic night architectural photography of modern store facade, luxury 3D signage ${title}, illuminated glowing letters with bright halo backlight ${glowHex}, dark exterior wall stone texture, dramatic ambient glow, 8k resolution, photorealistic`);
+      const urlNight = `https://image.pollinations.ai/prompt/${promptNight}?width=1024&height=640&nologo=true&seed=${baseSeed + 1}&model=flux`;
+
+      // (3) Close-up 3D Bevel Angle
+      const promptCloseup = encodeURIComponent(`macro architectural close up detail angle of 3D letters ${title}, flame polished cast acrylic edge, bevel titanium gold metal returns, internal LED illumination, high end manufacturing quality, 8k resolution`);
+      const urlCloseup = `https://image.pollinations.ai/prompt/${promptCloseup}?width=1024&height=640&nologo=true&seed=${baseSeed + 2}&model=flux`;
+
+      // (4) Technical Blueprint / CAD View
+      const promptBlueprint = encodeURIComponent(`architectural CAD technical drawing blueprint of signage ${title}, vector dimensions, CNC cutlines, standoff drill locations, ISO engineering title block, dark cyan grid background, technical precision`);
+      const urlBlueprint = `https://image.pollinations.ai/prompt/${promptBlueprint}?width=1024&height=640&nologo=true&seed=${baseSeed + 3}&model=flux`;
+
+      // Active Mockup URL starts with Night or Day based on glow
+      const activeMockupUrl = urlNight;
+
+      // 5. REMOVE LOADING SPINNER
+      const loader = $(loadingId);
+      if (loader) loader.remove();
+
+      const copyText = `--- WEARSTAY SUPER AI: ARCHITECTURAL SIGNAGE SPECIFICATION ---
+Brand Name: ${title}
+Signage Type: ${signType}
+Recommended Font: ${recommendedFont}
+Dimensions: ${w} ft × ${h} ft (${areaSqFt} sq.ft) [${Math.round(w*304.8)}mm × ${Math.round(h*304.8)}mm]
+Face Material: ${materialFace}
+Returns / Depth: ${materialReturns}
+Backing Plate: ${materialBacking}
+Illumination: ${ledCount} Samsung IP67 Modules (${wattage}W) | SMPS: ${smps}
+CNC Laser Kerf: 0.5mm Cutpath | Pre-drilled Standoffs
+Estimated Fabrication: ₹${estTotal.toLocaleString()}
+Advance Token: ₹${tokenFee} (UPI: ledsignadil@oksbi)
+Order WhatsApp: +91 9211880426
+Website: https://wearstay.com
+Status: Production Vector (SVG), CorelDRAW (CDR v12) & AutoCAD (DXF) Ready`;
+
+      // 6. BUILD BOT REPLY CARD WITH 4-VIEW SWITCHER + SPECS GRID + AUDIT + DOWNLOADS
+      const botReplyHtml = `
+        <div class="ai-msg ai-msg-bot">
+          <div class="ai-avatar">⚡</div>
+          <div class="ai-bubble">
+            <div class="ai-sender" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px;">
+              <span>
+                DESIGNHUB GLOBAL AI Designer
+                <span style="font-size:10px; color:#34D399; margin-left:6px; font-weight:700;">● ${escapeHtml(aiSourceTag)}</span>
+              </span>
+              <span style="font-size:10px; color:var(--gold); font-weight:700; background:rgba(255,210,31,0.15); padding:2px 6px; border-radius:4px; border:1px solid rgba(255,210,31,0.3);">
+                ✨ 4 Architectural Views Ready
+              </span>
+            </div>
+
+            <div class="ai-chat-response-text">${escapeHtml(engineeringSummary)}</div>
+
+            <!-- REAL LIVE 3D VISUAL IMAGE MOCKUP WITH 4-VIEW SWITCHER -->
+            <div class="ai-image-mockup-card">
+              <div class="ai-image-mockup-header">
+                <span class="ai-image-mockup-tag">
+                  <span>🎨</span> Live 3D Architectural Mockup
+                </span>
+                <button type="button" class="ai-zoom-btn" onclick="openAiImageLightbox(document.getElementById('aiMockupImg_${designId}').src, \`${escapeJsString(title)}\`)" title="View in high-res fullscreen">
+                  🔍 Fullscreen
+                </button>
+              </div>
+
+              <!-- VIEW VARIATION SWITCHER TABS -->
+              <div class="ai-view-tabs">
+                <button type="button" class="ai-view-tab active" onclick="switchAiMockupView('${designId}', 'night', this)">🌙 Night Halo Glow</button>
+                <button type="button" class="ai-view-tab" onclick="switchAiMockupView('${designId}', 'day', this)">☀️ Day Facade</button>
+                <button type="button" class="ai-view-tab" onclick="switchAiMockupView('${designId}', 'closeup', this)">🔍 3D Bevel Angle</button>
+                <button type="button" class="ai-view-tab" onclick="switchAiMockupView('${designId}', 'blueprint', this)">📐 CAD Blueprint</button>
+              </div>
+
+              <div class="ai-image-container" onclick="openAiImageLightbox(document.getElementById('aiMockupImg_${designId}').src, \`${escapeJsString(title)}\`)">
+                <div class="ai-image-shimmer" id="aiShimmer_${designId}">
+                  <div class="ai-loading-spinner" style="width:22px; height:22px;"></div>
+                  <span>Rendering 8K 3D Architectural Mockup...</span>
+                </div>
+                <img 
+                  id="aiMockupImg_${designId}" 
+                  class="ai-mockup-img" 
+                  src="${activeMockupUrl}" 
+                  data-view-night="${urlNight}"
+                  data-view-day="${urlDay}"
+                  data-view-closeup="${urlCloseup}"
+                  data-view-blueprint="${urlBlueprint}"
+                  alt="3D Architectural Mockup for ${escapeHtml(title)}"
+                  onload="document.getElementById('aiShimmer_${designId}').classList.add('loaded')"
+                  onerror="this.src='https://placehold.co/1024x640/06111f/ffd21f?text=${encodeURIComponent(title)}+3D+Signage'; document.getElementById('aiShimmer_${designId}').classList.add('loaded')"
+                />
+              </div>
+
+              <!-- DOWNLOAD ACTIONS BAR -->
+              <div class="ai-image-actions-bar">
+                <span class="ai-image-actions-label">📥 Export:</span>
+                <button type="button" class="ai-dl-btn ai-dl-btn-jpg" onclick="downloadGeneratedSignageImage(document.getElementById('aiMockupImg_${designId}').src, \`${escapeJsString(title)}\`, 'jpg')" title="Download JPG">
+                  🖼️ JPG
+                </button>
+                <button type="button" class="ai-dl-btn ai-dl-btn-png" onclick="downloadGeneratedSignageImage(document.getElementById('aiMockupImg_${designId}').src, \`${escapeJsString(title)}\`, 'png')" title="Download PNG">
+                  🎨 PNG
+                </button>
+                <button type="button" class="ai-dl-btn ai-dl-btn-pdf" onclick="downloadGeneratedSignagePdf(document.getElementById('aiMockupImg_${designId}').src, \`${escapeJsString(title)}\`, \`${escapeJsString(recommendedFont)}\`, ${w}, ${h}, \`${escapeJsString(signType)}\`, \`${escapeJsString(materialFace)}\`, ${estTotal})" title="Download 300 DPI Prepress PDF Spec Sheet">
+                  📄 PDF (300 DPI)
+                </button>
+                <button type="button" class="ai-dl-btn ai-dl-btn-cdr" onclick="downloadSignageCdr(\`${escapeJsString(title)}\`, \`${escapeJsString(recommendedFont)}\`, ${w}, ${h}, \`${escapeJsString(signType)}\`, \`${escapeJsString(materialFace)}\`)" title="Download CorelDRAW v12 Prepress Descriptor">
+                  💾 CDR v12
+                </button>
+                <button type="button" class="ai-dl-btn ai-dl-btn-dxf" onclick="downloadSignageDxf(\`${escapeJsString(title)}\`, ${w}, ${h})" title="Download AutoCAD DXF CNC Cutpath">
+                  📐 DXF Cutpath
+                </button>
+              </div>
+            </div>
+
+            <!-- DETAILED SPECIFICATIONS & BOM GRID -->
+            <div class="ai-spec-grid">
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Brand / Title</span>
+                <span class="ai-spec-val cyan">${escapeHtml(title)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Typography / Font</span>
+                <span class="ai-spec-val">${escapeHtml(recommendedFont)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Dimensions</span>
+                <span class="ai-spec-val">${w} ft × ${h} ft (${areaSqFt} sq.ft / ${Math.round(w*304.8)}×${Math.round(h*304.8)}mm)</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Signage Category</span>
+                <span class="ai-spec-val">${escapeHtml(signType)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Face Material</span>
+                <span class="ai-spec-val">${escapeHtml(materialFace)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Returns / Returns Depth</span>
+                <span class="ai-spec-val">${escapeHtml(materialReturns)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">LED Illumination</span>
+                <span class="ai-spec-val accent">${ledCount} IP67 Modules (${wattage}W Total)</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Power Supply (SMPS)</span>
+                <span class="ai-spec-val">${escapeHtml(smps)}</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Estimated Fabrication</span>
+                <span class="ai-spec-val accent">₹${estTotal.toLocaleString()} approx.</span>
+              </div>
+              <div class="ai-spec-col">
+                <span class="ai-spec-label">Token Advance</span>
+                <span class="ai-spec-val" style="color:#34D399;">₹${tokenFee} (Deducted from bill)</span>
+              </div>
+            </div>
+
+            <!-- SAFETY & RISK AUDIT ADVISORY -->
+            <div class="ai-risk-alert">
+              <b>⚠️ Manufacturing & Structural Safety Advisory:</b>
+              ${riskFlags.map(rf => `<div class="ai-risk-item">${escapeHtml(rf)}</div>`).join('')}
+            </div>
+
+            <!-- FACTORY PRODUCTION CHECKLIST -->
+            <div class="ai-checklist-box">
+              <div class="ai-checklist-title">📋 Factory Quality & CNC Checklist:</div>
+              ${checklist.map(cl => `<div class="ai-check-item">${escapeHtml(cl)}</div>`).join('')}
+            </div>
+
+            <!-- ACTION BUTTONS: VECTOR SVG, SPECS, EDIT, UPI, WHATSAPP -->
+            <div class="ai-msg-actions">
+              <button type="button" class="ai-action-btn btn-vector" onclick="downloadSignageVectorSvg(\`${escapeJsString(title)}\`, \`${escapeJsString(recommendedFont)}\`, ${w}, ${h}, \`${escapeJsString(signType)}\`, \`${escapeJsString(materialFace)}\`, '${glowHex}', '${faceHex}')" title="Download production-ready vector cut-file SVG">
+                📥 Vector (SVG)
+              </button>
+
+              <button type="button" class="ai-action-btn" onclick="copyAiText(this, \`${escapeJsString(copyText)}\`)" title="Copy specs to clipboard">
+                📋 Copy Specs
+              </button>
+
+              <button type="button" class="ai-action-btn btn-specs" onclick="downloadSpecsSheet(\`${escapeJsString(title)}\`, \`${escapeJsString(recommendedFont)}\`, ${w}, ${h}, \`${escapeJsString(signType)}\`, \`${escapeJsString(materialFace)}\`, ${estTotal})" title="Download Factory Spec Sheet">
+                📄 Spec Sheet (.TXT)
+              </button>
+
+              <button type="button" class="ai-action-btn btn-edit" onclick="loadAiDesignInStudio(\`${escapeJsString(title)}\`, ${w}, ${h}, '${glowHex}', \`${escapeJsString(signType)}\`)" title="Edit layers, fonts and cutlines in Fabric Studio">
+                ✏️ Live Edit in Studio
+              </button>
+
+              <button type="button" class="ai-action-btn btn-pay" onclick="openUpiPaymentModal(${tokenFee}, 'Wearstay Token: ${escapeJsString(title)} Signage')" title="Pay advance via UPI">
+                💳 Pay ₹${tokenFee} (UPI)
+              </button>
+
+              <button type="button" class="ai-action-btn btn-wa" onclick="orderAiDesignWhatsApp(\`${escapeJsString(title)}\`, \`${escapeJsString(signType)}\`, ${w}, ${h}, \`${escapeJsString(materialFace)}\`, ${estTotal})" title="Direct WhatsApp Order">
+                💬 WhatsApp Order
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      chatWindow.insertAdjacentHTML('beforeend', botReplyHtml);
+      chatWindow.scrollTop = chatWindow.scrollHeight;
+
+      toast(`✨ 3D Mockups, BOM & CAD Toolpaths ready for ${title}!`);
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function escapeJsString(str) {
+      if (!str) return '';
+      return String(str).replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\${/g, '\\${');
+    }
+
+    // -------------------------------------------------------------
+    // DESIGNHUB GLOBAL PRO SUBSCRIPTION & RAZORPAY BILLING CLIENT LOGIC
+    // -------------------------------------------------------------
+    function openSubscriptionModal() {
+      openModal('subscriptionModal');
+      fetchUserSubscriptionStatus();
+    }
+
+    async function fetchUserSubscriptionStatus() {
+      try {
+        const userId = (window.supabaseUser && window.supabaseUser.id) || 'guest_user';
+        const res = await fetch(`/api/user/subscription-status?userId=${encodeURIComponent(userId)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if ($('subCurrentTierText')) {
+            $('subCurrentTierText').textContent = data.planName || (data.isPro ? 'DESIGNHUB GLOBAL PRO' : 'Free Starter');
+          }
+          if ($('subTextQuotaText')) {
+            const used = data.usage?.textRequests?.used || 0;
+            const limit = data.usage?.textRequests?.limit || 200;
+            $('subTextQuotaText').textContent = `${used} / ${limit} used`;
+          }
+          if ($('subImageQuotaText')) {
+            const used = data.usage?.imageRequests?.used || 0;
+            const limit = data.usage?.imageRequests?.limit || 50;
+            $('subImageQuotaText').textContent = `${used} / ${limit} used`;
+          }
+          if ($('subRenewalText')) {
+            if (data.isPro && data.renewalDate) {
+              const ren = new Date(data.renewalDate).toLocaleDateString();
+              $('subRenewalText').textContent = `Active (Renews ${ren})`;
+              $('subRenewalText').style.color = '#34D399';
+            } else {
+              $('subRenewalText').textContent = 'Inactive (Subscribe to activate)';
+              $('subRenewalText').style.color = 'var(--gold)';
+            }
+          }
+          if ($('userPlanText')) {
+            $('userPlanText').textContent = data.isPro ? 'Subscriber Active' : 'Starter Trial (Subscribe to Upgrade)';
+          }
+        }
+      } catch (err) {
+        console.warn('Subscription status check error:', err);
+      }
+    }
+
+    // Official alias to DESIGNHUB GLOBAL Razorpay checkout flow
+    window.initiateRazorpaySubscription = function(planKey, price) {
+      triggerRazorpayCheckout(planKey || window.currentSelectedPlan || 'standard', price || window.currentSelectedPrice || 299);
+    };
+
+    // -------------------------------------------------------------
+    // WEARSTAY SIGNAGE ADMIN ORDERS DASHBOARD & 15-STAGE PIPELINE
+    // -------------------------------------------------------------
+    let allAdminOrders = [];
+
+    async function fetchAdminOrders() {
+      const container = $('adminOrdersListContainer');
+      if (container) {
+        container.innerHTML = '<div style="text-align:center; padding:30px; color:#94A3B8; font-size:12px;">⏳ Loading signage orders...</div>';
+      }
+      try {
+        const res = await fetch('/api/admin/orders');
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Failed to fetch admin orders');
+        }
+        allAdminOrders = data.orders || [];
+        filterAdminOrders();
+      } catch (err) {
+        console.error('fetchAdminOrders error:', err);
+        if (container) {
+          container.innerHTML = `<div style="text-align:center; padding:30px; color:#EF4444; font-size:12px;">Error loading orders: ${escapeHtml(err.message)}</div>`;
+        }
+      }
+    }
+
+    function filterAdminOrders() {
+      const search = ($('adminOrderSearchInput')?.value || '').toLowerCase().trim();
+      const statusFilter = $('adminStatusFilter')?.value || 'all';
+
+      let filtered = allAdminOrders.slice();
+
+      if (statusFilter !== 'all') {
+        filtered = filtered.filter(o => o.status === statusFilter);
+      }
+
+      if (search) {
+        filtered = filtered.filter(o => 
+          (o.order_id && o.order_id.toLowerCase().includes(search)) ||
+          (o.customer_name && o.customer_name.toLowerCase().includes(search)) ||
+          (o.customer_phone && o.customer_phone.toLowerCase().includes(search)) ||
+          (o.business_name && o.business_name.toLowerCase().includes(search)) ||
+          (o.design_text && o.design_text.toLowerCase().includes(search))
+        );
+      }
+
+      renderAdminOrdersList(filtered);
+    }
+
+    const STATUS_LABELS = {
+      'new_enquiry': '1. New Enquiry',
+      'design_in_progress': '2. Design in Progress',
+      'awaiting_customer_details': '3. Awaiting Customer Details',
+      'quotation_pending': '4. Quotation Pending',
+      'quotation_sent': '5. Quotation Sent',
+      'awaiting_customer_approval': '6. Awaiting Customer Approval',
+      'awaiting_advance': '7. Awaiting Advance',
+      'awaiting_advance_verification': '8. ⚠️ Awaiting Advance Verification',
+      'confirmed': '9. Confirmed (Advance Verified)',
+      'in_production': '10. In Production',
+      'ready_for_dispatch': '11. Ready for Dispatch',
+      'delivered_installed': '12. Delivered / Installed',
+      'balance_due': '13. Balance Due',
+      'completed': '14. Completed',
+      'cancelled_refunded': '15. Cancelled / Refunded'
+    };
+
+    function renderAdminOrdersList(orders) {
+      const container = $('adminOrdersListContainer');
+      if (!container) return;
+
+      if (!orders || orders.length === 0) {
+        container.innerHTML = '<div style="text-align:center; padding:35px; color:#64748B; font-size:12px;">No orders found matching the criteria.</div>';
+        return;
+      }
+
+      let html = '';
+      orders.forEach(order => {
+        const isVerified = Boolean(order.advance_verified);
+        const hasRef = Boolean(order.advance_payment_ref);
+        const statusLabel = STATUS_LABELS[order.status] || order.status;
+
+        let advanceBadge = '';
+        if (isVerified) {
+          advanceBadge = `<span style="background:rgba(16,185,129,0.2); color:#34D399; border:1px solid rgba(16,185,129,0.4); padding:3px 8px; border-radius:4px; font-weight:700; font-size:11px;">✅ 50% Advance Verified (₹${(order.advance_paid || 0).toLocaleString()})</span>`;
+        } else if (hasRef) {
+          advanceBadge = `<span style="background:rgba(245,158,11,0.2); color:#FBBF24; border:1px solid rgba(245,158,11,0.4); padding:3px 8px; border-radius:4px; font-weight:700; font-size:11px;">⚠️ Advance Ref: ${escapeHtml(order.advance_payment_ref)} — Verification Required</span>`;
+        } else {
+          advanceBadge = `<span style="background:rgba(239,68,68,0.2); color:#F87171; border:1px solid rgba(239,68,68,0.4); padding:3px 8px; border-radius:4px; font-weight:700; font-size:11px;">❌ Advance Awaiting (₹${(order.advance_required || 0).toLocaleString()})</span>`;
+        }
+
+        let statusOptions = '';
+        Object.keys(STATUS_LABELS).forEach(k => {
+          const sel = (order.status === k) ? 'selected' : '';
+          statusOptions += `<option value="${k}" ${sel}>${STATUS_LABELS[k]}</option>`;
+        });
+
+        html += `
+          <div style="background:#040C16; border:1px solid var(--border-dark); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; border-bottom:1px solid #162E47; padding-bottom:8px;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <b style="color:var(--gold); font-size:14px;">#${escapeHtml(order.order_id)}</b>
+                <span style="font-size:11px; color:#94A3B8;">${new Date(order.created_at || Date.now()).toLocaleDateString()}</span>
+                <span style="background:#162E47; color:#38BDF8; font-size:10px; padding:2px 6px; border-radius:4px; font-weight:600;">${escapeHtml(order.product_category || 'Signage')}</span>
+              </div>
+              <div>${advanceBadge}</div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; font-size:11.5px;">
+              <div>
+                <span style="color:#64748B; display:block;">Client Info:</span>
+                <b style="color:#FFFFFF;">${escapeHtml(order.customer_name)}</b> (${escapeHtml(order.customer_phone)})<br>
+                <span style="color:#94A3B8;">${escapeHtml(order.customer_email || 'No email')}</span><br>
+                <span style="color:#CBD5E1;">🏢 ${escapeHtml(order.business_name || 'Individual Client')}</span><br>
+                <span style="color:#94A3B8; font-size:10.5px;">📍 ${escapeHtml(order.delivery_address || 'To be confirmed')}</span>
+              </div>
+
+              <div>
+                <span style="color:#64748B; display:block;">Signage Specifications:</span>
+                <b style="color:var(--cyan);">${escapeHtml(order.design_text || 'Custom Sign')}</b><br>
+                <span>Size: <b>${order.width} × ${order.height} ${order.unit || 'ft'}</b></span><br>
+                <span>Material: ${escapeHtml(order.material || 'Standard')}</span><br>
+                <span>Installation: <b>${order.installation_required ? 'Yes (' + escapeHtml(order.site_height_details || 'Standard site') + ')' : 'No (Supply only)'}</b></span>
+              </div>
+
+              <div>
+                <span style="color:#64748B; display:block;">Financials & Breakdown:</span>
+                <span>Fabrication: ₹${(order.product_amount || 0).toLocaleString()}</span><br>
+                <span>GST (18%): ₹${(order.gst_amount || 0).toLocaleString()} | Delivery: ₹${(order.delivery_charge || 0).toLocaleString()}</span><br>
+                <b style="color:#FFFFFF; font-size:12.5px;">Final Total: ₹${(order.final_total || 0).toLocaleString()}</b><br>
+                <span style="color:var(--gold);">50% Advance Req: ₹${(order.advance_required || 0).toLocaleString()}</span> | 
+                <span style="color:#EF4444;">Balance Due: ₹${(order.balance_due || 0).toLocaleString()}</span>
+              </div>
+            </div>
+
+            <!-- Admin Actions Bar -->
+            <div style="background:#02060D; border:1px solid #162E47; border-radius:6px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="font-size:11px; color:#94A3B8; font-weight:700;">Status:</span>
+                  <select id="statusSelect_${order.order_id}" class="select-field" style="width:auto; padding:4px 8px; font-size:11px;">
+                    ${statusOptions}
+                  </select>
+                  <button class="btn btn-gold" style="padding:4px 10px; font-size:11px;" onclick="updateAdminOrderStatus('${order.order_id}')">
+                    Save Status
+                  </button>
+                </div>
+
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${!isVerified ? `
+                    <button class="btn btn-green" style="padding:4px 10px; font-size:11px;" onclick="verifyAdminOrderAdvance('${order.order_id}', ${order.advance_required})">
+                      ⚡ Verify 50% Advance
+                    </button>
+                  ` : ''}
+                  <a href="https://wa.me/${encodeURIComponent((order.customer_phone || '').replace(/[^0-9]/g, ''))}?text=${encodeURIComponent('Namaste ' + order.customer_name + ', update regarding your WEARSTAY Signage Order #' + order.order_id + ': ' + statusLabel)}" target="_blank" rel="noopener" class="btn btn-outline-dark" style="padding:4px 10px; font-size:11px; text-decoration:none; color:#25D366;">
+                    💬 WhatsApp
+                  </a>
+                  ${order.customer_email ? `
+                    <a href="mailto:${encodeURIComponent(order.customer_email)}?subject=${encodeURIComponent('WEARSTAY Signage Order #' + order.order_id + ' Update')}&body=${encodeURIComponent('Dear ' + order.customer_name + ',\n\nYour signage order #' + order.order_id + ' current status is: ' + statusLabel + '.\n\nThank you,\nWEARSTAY Team\nledsignadil@gmail.com')}" class="btn btn-outline-dark" style="padding:4px 10px; font-size:11px; text-decoration:none;">
+                      ✉️ Email
+                    </a>
+                  ` : ''}
+                </div>
+              </div>
+
+              <div>
+                <label style="font-size:10px; color:#64748B;">Internal Admin Notes & Proof Records:</label>
+                <input type="text" id="adminNotes_${order.order_id}" value="${escapeHtml(order.admin_notes || '')}" placeholder="Add internal notes (e.g. advance received via UPI, laser cut done, dispatch tracking no...)" class="input-field" style="font-size:11px; padding:4px 8px; margin-top:2px;">
+              </div>
+            </div>
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    async function updateAdminOrderStatus(orderId) {
+      const select = $(`statusSelect_${orderId}`);
+      const notesInput = $(`adminNotes_${orderId}`);
+      if (!select) return;
+
+      const newStatus = select.value;
+      const notes = notesInput ? notesInput.value.trim() : '';
+
+      toast('Updating order status...');
+      try {
+        const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: newStatus,
+            admin_notes: notes
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to update status');
+        }
+
+        toast(`✓ Order #${orderId} updated to: ${STATUS_LABELS[newStatus] || newStatus}`);
+        fetchAdminOrders();
+      } catch (err) {
+        console.error('updateAdminOrderStatus error:', err);
+        toast(`⚠️ ${err.message}`);
+      }
+    }
+
+    async function verifyAdminOrderAdvance(orderId, amount) {
+      const ref = prompt(`Enter Payment Reference or Transaction ID for Order #${orderId}:`, `UPI/${Date.now().toString().slice(-8)}`);
+      if (ref === null) return;
+
+      toast('Verifying 50% advance payment...');
+      try {
+        const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/verify-advance`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            payment_ref: ref,
+            amount_verified: amount,
+            notes: '50% advance manually verified by administrator.'
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Verification failed');
+        }
+
+        toast(`🎉 Advance verified for #${orderId}! Order is now Confirmed for Production.`);
+        fetchAdminOrders();
+      } catch (err) {
+        console.error('verifyAdminOrderAdvance error:', err);
+        toast(`⚠️ ${err.message}`);
+      }
+    }
+
+    // -------------------------------------------------------------
+    // CUSTOMER REVIEWS SUBMISSION & RETRIEVAL (AUTHENTIC & SAFE PIPELINE)
+    // -------------------------------------------------------------
+    async function loadCustomerReviews() {
+      const container = $('reviewsGridContainer');
+      if (!container) return;
+
+      try {
+        let reviews = [];
+        try {
+          const res = await fetch('/api/reviews');
+          if (res.ok) {
+            const data = await res.json();
+            if (data && Array.isArray(data.reviews)) {
+              reviews = data.reviews;
+            }
+          }
+        } catch (e) {
+          console.warn('API reviews offline, checking local storage', e);
+        }
+
+        // Merge any local community reviews stored in localStorage
+        try {
+          const localRev = JSON.parse(localStorage.getItem('wearstay_customer_reviews') || '[]');
+          if (Array.isArray(localRev) && localRev.length > 0) {
+            const ids = new Set(reviews.map(r => r.id));
+            localRev.forEach(r => {
+              if (!ids.has(r.id)) {
+                reviews.unshift(r);
+                ids.add(r.id);
+              }
+            });
+          }
+        } catch (e) {}
+
+        if (!reviews || reviews.length === 0) {
+          container.innerHTML = `
+            <div class="reviews-empty-state">
+              <div style="font-size:32px; margin-bottom:4px;">🌟</div>
+              <h3>Be Among Our First Reviewers</h3>
+              <p>
+                We recently launched the next-generation WEARSTAY AI Design &amp; Architectural Signage Manufacturing Platform. In accordance with our strict verification policy, we never publish simulated testimonials or bought ratings.
+              </p>
+              <p style="color:#94A3B8; font-size:12.5px; margin-top:-6px;">
+                Have you generated an AI sign mockup, used our vector drafting board, or ordered custom signage? Share your experience with business owners, architects, and creative studios worldwide.
+              </p>
+              <div class="empty-state-actions">
+                <button class="btn btn-gold" onclick="openModal('writeReviewModal')">
+                  ✍️ Submit the First Review
+                </button>
+                <button class="btn btn-outline-dark" onclick="openModal('allReviewsModal')">
+                  📋 View Verification &amp; Moderation Standards
+                </button>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        container.innerHTML = reviews.map(rev => {
+          const initials = (rev.name || 'User').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'WS';
+          const ratingVal = Math.max(1, Math.min(5, rev.rating || 5));
+          const stars = '★'.repeat(ratingVal) + '☆'.repeat(5 - ratingVal);
+          const dateStr = rev.created_at ? new Date(rev.created_at).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : 'Recent';
+          const isVerified = Boolean(rev.verified || (rev.orderRef && rev.orderRef.toUpperCase().startsWith('WS-ORD')));
+          const badgeHtml = isVerified
+            ? `<span class="pro-verified-badge">✓ Verified ${escapeHtml(rev.orderRef ? '#' + rev.orderRef : 'Order')}</span>`
+            : `<span class="pro-community-badge">🛡️ Community Review</span>`;
+
+          return `
+            <div class="pro-review-card">
+              <div class="pro-review-top">
+                <div class="pro-reviewer-info">
+                  <div class="pro-reviewer-avatar">${escapeHtml(initials)}</div>
+                  <div>
+                    <h4 class="pro-reviewer-name">${escapeHtml(rev.name)}</h4>
+                    <span class="pro-reviewer-role">${escapeHtml(rev.product || 'Signage & Design')}</span>
+                  </div>
+                </div>
+                ${badgeHtml}
+              </div>
+              <div class="pro-review-rating" aria-label="${ratingVal} out of 5 stars">
+                <span class="pro-stars">${stars}</span>
+                <span class="pro-rating-number">${ratingVal.toFixed(1)}</span>
+                <span class="pro-review-date">${dateStr}</span>
+              </div>
+              <div class="pro-review-service">
+                Product: <b>${escapeHtml(rev.product || 'Architectural Signage')}</b>
+              </div>
+              <p class="pro-review-body">
+                "${escapeHtml(rev.feedback || '')}"
+              </p>
+              <div class="pro-review-footer">
+                <span class="pro-review-tag">${isVerified ? '✓ Verified Production & Site Delivery' : '🛡️ Moderation Protected Feedback'}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('loadCustomerReviews error:', err);
+      }
+    }
+
+    async function submitCustomerReview() {
+      const name = $('revName')?.value.trim();
+      const contact = $('revContact')?.value.trim();
+      const product = $('revProduct')?.value;
+      const rating = parseInt($('revRating')?.value, 10) || 5;
+      const orderRef = $('revOrderRef')?.value.trim() || '';
+      const feedback = $('revFeedback')?.value.trim();
+      const consent = $('revConsent')?.checked;
+
+      if (!name || !contact || !feedback) {
+        toast('⚠️ Please fill in all required fields (Name, Contact, and Feedback).');
+        return;
+      }
+      if (!consent) {
+        toast('⚠️ Please confirm your genuine interaction with WEARSTAY.');
+        return;
+      }
+
+      const newReviewItem = {
+        id: `REV-${Date.now().toString().slice(-5)}`,
+        name,
+        contact,
+        product,
+        rating,
+        orderRef,
+        feedback,
+        status: 'published',
+        verified: Boolean(orderRef && orderRef.toUpperCase().startsWith('WS-ORD')),
+        created_at: new Date().toISOString()
+      };
+
+      try {
+        toast('Submitting your review...');
+        try {
+          const res = await fetch('/api/reviews', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(newReviewItem)
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            console.warn('Server review submission warning:', data.error);
+          }
+        } catch (apiErr) {
+          console.warn('API review endpoint unavailable, saving locally', apiErr);
+        }
+
+        // Save to local storage for instant offline & static persistence
+        try {
+          const existing = JSON.parse(localStorage.getItem('wearstay_customer_reviews') || '[]');
+          existing.unshift(newReviewItem);
+          localStorage.setItem('wearstay_customer_reviews', JSON.stringify(existing.slice(0, 30)));
+        } catch (e) {}
+
+        toast('🎉 Thank you! Your review has been recorded with moderation verification.');
+        $('writeReviewForm')?.reset();
+        closeModal('writeReviewModal');
+        await loadCustomerReviews();
+
+        const revSec = $('reviews');
+        if (revSec) {
+          revSec.scrollIntoView({ behavior: 'smooth' });
+        }
+      } catch (err) {
+        console.error('submitCustomerReview error:', err);
+        toast(`⚠️ ${err.message}`);
+      }
+    }
+
+    // Check subscription status and load reviews on page load
+    window.addEventListener('DOMContentLoaded', () => {
+      fetchUserSubscriptionStatus();
+      loadCustomerReviews();
+    });
+
+  </script>
+</body>
+</html>

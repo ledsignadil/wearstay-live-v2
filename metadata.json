@@ -1,0 +1,8 @@
+{
+  "name": "WEARSTAY — Global AI Creative Studio",
+  "description": "Imagine It. Design It. Create It. Global AI creative studio for design, architecture, 3D visualization, branding and professional signage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

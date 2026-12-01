@@ -1,0 +1,360 @@
+  <!-- TOP HEADER -->
+  <header class="w-full max-w-full">
+    <!-- Brand Identity (Left) -->
+    <a href="#home" class="brand-wrap" title="DESIGNHUB GLOBAL — A New Global Standard for Simple Design & File Work">
+      <div class="brand-logo-mark" style="background: linear-gradient(135deg, #00F2FF 0%, #0284C7 45%, #6366F1 75%, #FFD21F 100%);">D</div>
+      <div class="brand-text">
+        <div class="brand-title-row">
+          <span class="brand-name">DESIGNHUB</span>
+          <span class="badge-global-ai">GLOBAL</span>
+        </div>
+        <small class="brand-tagline">CREATE. EDIT. DESIGN. CONVERT. DOWNLOAD.</small>
+      </div>
+    </a>
+
+    <!-- Desktop Navigation Links (Middle - Complete Clear SaaS Nav) -->
+    <nav class="nav-links">
+      <a href="#home" class="nav-link active">Home</a>
+      <a href="#ai-studio-section" class="nav-link">AI Studio</a>
+      <a href="#demo-showcase" class="nav-link">Sample Gallery</a>
+      <a href="#studio" class="nav-link">Free Manual Editor</a>
+      <a href="#orders" class="nav-link">Advertising Orders</a>
+      <a href="javascript:void(0)" onclick="openModal('savedProjectsModal')" class="nav-link">My Projects</a>
+      <a href="javascript:void(0)" onclick="openCustomerOrdersModal()" class="nav-link">Order Tracking</a>
+      <a href="#pricing" class="nav-link">Plans &amp; Credits</a>
+      <a href="javascript:void(0)" onclick="openModal('contactModal')" class="nav-link">Contact</a>
+      <a href="javascript:void(0)" onclick="openAccountAction()" class="nav-link" id="navAccountLink">Account</a>
+      <a href="javascript:void(0)" onclick="openAdminModal()" class="nav-link" id="navAdminLink" style="color:var(--gold); display:none;">⚙️ Admin</a>
+    </nav>
+
+    <!-- Header Actions (Right) -->
+    <div class="header-actions">
+      <!-- Compact Yellow PRO / Plans Button (Dynamically Reads Configured Price) -->
+      <button id="headerProBtn" class="btn btn-gold header-pro-plan-btn" onclick="openSubscriptionModal()" style="font-size:11.5px; padding:6px 14px; font-weight:900; border-radius:9999px; text-decoration:none; white-space:nowrap; box-shadow:0 0 12px rgba(255,210,31,0.3);" title="Upgrade or Add Credits">
+        ⚡ PRO Plans (from ₹99)
+      </button>
+
+      <!-- Credit Wallet Pill -->
+      <div id="headerCreditPill" class="desktop-only-control" onclick="openSubscriptionModal()" style="display:flex; align-items:center; gap:6px; background:rgba(255,210,31,0.12); border:1px solid rgba(255,210,31,0.35); padding:5px 12px; border-radius:9999px; font-size:11px; font-weight:800; color:var(--gold); cursor:pointer;" title="View Plans & Add Credits">
+        <span>💎</span>
+        <span id="headerCreditCount">0 Credits</span>
+      </div>
+
+      <!-- Single File index.html Export Button -->
+      <button type="button" class="btn btn-outline-dark desktop-only-control" onclick="openSingleFileDialog()" style="padding: 6px 12px; font-size: 11.5px; border-color: rgba(0, 242, 255, 0.4); color: var(--cyan);" title="Download or Copy Single-File index.html for GitHub">
+        📥 GitHub File
+      </button>
+
+      <!-- Auth Controls (Desktop only) -->
+      <div id="authUserPill" class="desktop-only-control" style="display:none; align-items:center; gap:8px;">
+        <button class="btn btn-outline-dark" style="padding: 7px 14px; font-size: 11px;" onclick="openModal('dashboardModal')">👤 Account</button>
+        <button class="btn btn-outline-dark" style="padding: 7px 12px; font-size: 11px;" onclick="handleSignOut()">Logout</button>
+      </div>
+      <button class="btn btn-outline-dark desktop-only-control" id="navLoginBtn" style="padding: 7px 14px; font-size: 12px;" onclick="openModal('loginModal')">
+        👤 Sign In
+      </button>
+
+      <!-- Mobile Hamburger Button -->
+      <button class="hamburger-btn" onclick="toggleMobileNav()" aria-label="Open Navigation Menu" title="Open Menu">
+        <span>☰</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ACCESSIBLE MOBILE DRAWER -->
+  <div id="mobileDrawer" class="mobile-drawer-overlay" style="display:none;" onclick="if(event.target===this) toggleMobileNav()">
+    <div class="mobile-drawer-content" onclick="event.stopPropagation()">
+      <div class="mobile-drawer-header">
+        <div class="brand-wrap">
+          <div class="brand-logo-mark" style="width:32px; height:32px; font-size:16px;">D</div>
+          <div class="brand-title-row">
+            <span class="brand-name" style="font-size:15px;">DESIGNHUB</span>
+            <span class="badge-global-ai">GLOBAL</span>
+          </div>
+        </div>
+        <button class="close-btn" onclick="toggleMobileNav()" aria-label="Close Menu">✕</button>
+      </div>
+
+      <!-- Mobile Credit Status -->
+      <div style="margin-top:10px; background:rgba(255,210,31,0.08); border:1px solid rgba(255,210,31,0.25); border-radius:8px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:11px; color:#E2E8F0;">Wallet Status:</span>
+        <span id="mobileCreditCount" style="font-size:12px; font-weight:800; color:var(--gold);">0 Credits</span>
+      </div>
+
+      <!-- Navigation Links -->
+      <nav class="mobile-drawer-links" style="margin-top:12px;">
+        <a href="#home" class="mobile-nav-link" onclick="toggleMobileNav()">🏠 Home</a>
+        <a href="#ai-studio-section" class="mobile-nav-link" onclick="toggleMobileNav()">🤖 AI Studio</a>
+        <a href="#demo-showcase" class="mobile-nav-link" onclick="toggleMobileNav()">🖼️ Sample Gallery &amp; Demo</a>
+        <a href="#studio" class="mobile-nav-link" onclick="toggleMobileNav()">🎨 Free Manual Editor</a>
+        <a href="#categories" class="mobile-nav-link" onclick="toggleMobileNav()">✨ Design Categories</a>
+        <a href="#orders" class="mobile-nav-link" onclick="toggleMobileNav()">🏭 Advertising Orders</a>
+        <a href="javascript:void(0)" onclick="toggleMobileNav(); openModal('savedProjectsModal')" class="mobile-nav-link">📁 My Projects</a>
+        <a href="javascript:void(0)" onclick="toggleMobileNav(); openCustomerOrdersModal()" class="mobile-nav-link">📦 Order Tracking</a>
+        <a href="#pricing" class="mobile-nav-link" onclick="toggleMobileNav()">💎 Plans &amp; Credits</a>
+        <a href="javascript:void(0)" onclick="toggleMobileNav(); openModal('contactModal')" class="mobile-nav-link">📞 Contact &amp; Support</a>
+        <a href="javascript:void(0)" onclick="toggleMobileNav(); openAccountAction()" class="mobile-nav-link">👤 Account</a>
+        <a href="javascript:void(0)" onclick="toggleMobileNav(); openAdminModal();" class="mobile-nav-link" id="mobileAdminLink" style="color:var(--gold); display:none;">⚙️ Owner Admin Console</a>
+      </nav>
+
+      <!-- Account & Quick Action Buttons -->
+      <div class="mobile-drawer-footer">
+        <div style="display:flex; gap:8px; width:100%;">
+          <button class="btn btn-outline-dark" style="flex:1; justify-content:center; padding:9px; font-size:11px;" onclick="toggleMobileNav(); openModal('loginModal');">
+            👤 Sign In
+          </button>
+          <button class="btn btn-gold" style="flex:1; justify-content:center; padding:9px; font-size:11px;" onclick="toggleMobileNav(); openSubscriptionModal();">
+            ⚡ PRO Plans
+          </button>
+        </div>
+        <button class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:9px; font-size:11.5px; border-color: rgba(0, 242, 255, 0.4); color: var(--cyan); margin-top:6px;" onclick="toggleMobileNav(); openSingleFileDialog();">
+          📥 Download index.html for GitHub
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <main class="w-full max-w-full overflow-x-hidden">
+    <!-- 1. TOP: CLEAN, PROFESSIONAL HOMEPAGE HERO SECTION -->
+    <section id="home" class="w-full max-w-full px-3 sm:px-6 py-8 sm:py-14 text-center relative overflow-hidden" style="background: radial-gradient(circle at 50% 20%, rgba(0, 242, 255, 0.08) 0%, rgba(6, 17, 31, 0.98) 75%); border-bottom: 1px solid rgba(255, 255, 255, 0.06);">
+      <div class="max-w-4xl mx-auto flex flex-col items-center">
+        <!-- Minimal Tag Badge -->
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-400/10 border border-cyan-400/30 text-cyan-300 text-xs font-bold uppercase tracking-wider mb-4">
+          <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+          CREATE. EDIT. DESIGN. CONVERT. DOWNLOAD.
+        </div>
+
+        <!-- Official Hero Headline -->
+        <h1 class="text-3xl sm:text-5xl font-black text-white tracking-tight leading-tight mb-4">
+          Professional Design.<br>
+          <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-amber-400 to-cyan-400">
+            Made Simple.
+          </span>
+        </h1>
+
+        <!-- Ultra-clean subhead (Zero jargon) -->
+        <p class="text-sm sm:text-base text-gray-300 max-w-2xl mx-auto mb-6 leading-relaxed">
+          Worldwide AI-powered design studio, conversational revisions, and professional prepress file export tools (PNG, JPG, PDF, SVG). Built for modern creators, agencies, and enterprises.
+        </p>
+
+        <!-- Minimalist 3-Feature Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-3xl mb-8 text-left">
+          <div class="p-3.5 rounded-xl bg-navy-900/80 border border-slate-800 flex items-center gap-3">
+            <span class="text-2xl">🤖</span>
+            <div>
+              <b class="text-xs text-white block">AI Design Studio</b>
+              <span class="text-xxs text-gray-400">Text &amp; Voice-to-Design</span>
+            </div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-navy-900/80 border border-slate-800 flex items-center gap-3">
+            <span class="text-2xl">⚡</span>
+            <div>
+              <b class="text-xs text-white block">Genuine File Exports</b>
+              <span class="text-xxs text-gray-400">PNG, JPG, 300 DPI PDF, SVG</span>
+            </div>
+          </div>
+          <div class="p-3.5 rounded-xl bg-navy-900/80 border border-slate-800 flex items-center gap-3">
+            <span class="text-2xl">💎</span>
+            <div>
+              <b class="text-xs text-white block">Razorpay Subscription</b>
+              <span class="text-xxs text-gray-400">Starter from ₹99 (100 cr)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action CTAs -->
+        <div class="flex flex-wrap gap-3 justify-center items-center">
+          <a href="#ai-studio-section" class="btn btn-gold text-xs sm:text-sm py-2.5 px-5 rounded-full font-black flex items-center gap-2 shadow-lg">
+            <span>⚡</span>
+            <span>Launch AI Studio</span>
+          </a>
+          <a href="#studio" class="btn btn-outline-dark text-xs sm:text-sm py-2.5 px-5 rounded-full font-bold flex items-center gap-2">
+            <span>🎨</span>
+            <span>Design Tools</span>
+          </a>
+          <a href="#pricing" class="btn btn-outline-dark text-xs sm:text-sm py-2.5 px-5 rounded-full font-bold flex items-center gap-2">
+            <span>💎</span>
+            <span>Plans &amp; Credits</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. MIDDLE: THE AI DESIGN STUDIO (LOCKED BEHIND A STRICT SUBSCRIPTION PAYWALL) -->
+    <section id="ai-studio-section" class="w-full max-w-full px-2 sm:px-4 py-8" style="background: radial-gradient(circle at 50% 10%, rgba(255, 210, 31, 0.04) 0%, transparent 60%);">
+      <div class="chatgpt-main-wrapper w-full max-w-5xl mx-auto flex flex-col">
+        <!-- Top Studio Bar -->
+        <div class="chatgpt-top-bar flex items-center justify-between mb-3 px-2 py-1">
+          <div class="flex items-center gap-2">
+            <span class="ai-pulse-dot"></span>
+            <b class="text-sm text-white font-bold tracking-wide">DESIGNHUB AI Studio</b>
+            <span id="subStatusBadge" class="text-xxs px-2 py-0.5 rounded-full font-mono bg-red-950 text-red-400 border border-red-800">
+              🔒 Subscription Required
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" class="btn btn-outline-dark text-xs py-1 px-3 rounded-full flex items-center gap-1.5" onclick="toggleAdvancedSettings()" id="btnToggleAdvSettings" title="Configure dimensions, colors, and units">
+              <span>⚙️</span>
+              <span class="hidden sm:inline">Settings</span>
+            </button>
+            <button type="button" class="btn btn-gold text-xs py-1 px-3 rounded-full font-black flex items-center gap-1" onclick="openSubscriptionModal()">
+              <span>💎</span>
+              <span id="heroWalletCreditText">Get Subscription</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Advanced Settings Drawer -->
+        <div id="aiAdvancedSettingsPanel" class="hidden mb-3 bg-navy-900 border border-slate-800 rounded-xl p-3 sm:p-4 text-xs">
+          <div class="flex items-center justify-between mb-2">
+            <b class="text-white text-xs font-bold uppercase tracking-wider">Design Specifications (Optional)</b>
+            <button type="button" class="text-gray-400 hover:text-white" onclick="toggleAdvancedSettings()">✕</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="text-gray-400 block mb-1">Canvas Size:</label>
+              <div class="flex gap-1 items-center">
+                <input type="number" id="advDimW" value="1200" class="input-field text-xs py-1 px-2 w-16">
+                <span class="text-gray-500">×</span>
+                <input type="number" id="advDimH" value="750" class="input-field text-xs py-1 px-2 w-16">
+              </div>
+            </div>
+            <div>
+              <label class="text-gray-400 block mb-1">Unit:</label>
+              <select id="advDimUnit" class="select-field text-xs py-1 px-2 w-full">
+                <option value="px" selected>Pixels (px)</option>
+                <option value="in">Inches (in)</option>
+                <option value="mm">Millimetres (mm)</option>
+                <option value="cm">Centimetres (cm)</option>
+                <option value="ft">Feet (ft)</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-gray-400 block mb-1">Color Palette:</label>
+              <select id="advColorPalette" class="select-field text-xs py-1 px-2 w-full">
+                <option value="gold" selected>Gold &amp; Cyan</option>
+                <option value="blue">Ocean Blue &amp; Teal</option>
+                <option value="emerald">Emerald &amp; Mint</option>
+                <option value="crimson">Crimson &amp; Coral</option>
+                <option value="purple">Royal Purple &amp; Violet</option>
+                <option value="mono">Monochrome Clean</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-gray-400 block mb-1">Target Export:</label>
+              <select id="advTargetFormat" class="select-field text-xs py-1 px-2 w-full">
+                <option value="svg" selected>Vector SVG (15 cr)</option>
+                <option value="png">High-Res PNG (5 cr)</option>
+                <option value="jpg">JPG Photo (5 cr)</option>
+                <option value="pdf">300 DPI PDF (10 cr)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Studio Container With Paywall Overlay Support -->
+        <div class="chatgpt-window-container relative bg-navy-950 border border-slate-800 rounded-2xl flex flex-col shadow-2xl overflow-hidden" style="min-height: 480px; max-height: 620px;">
+          
+          <!-- PAYWALL OVERLAY (STRICT ZERO FREE USAGE) -->
+          <div id="aiSubscriptionLockOverlay" class="absolute inset-0 z-20 bg-navy-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
+            <div class="w-16 h-16 rounded-2xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-3xl mb-4 shadow-xl">
+              🔒
+            </div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-red-950 text-red-400 border border-red-800 text-xxs font-mono uppercase tracking-wider mb-2">
+              Subscription Paywall • ZERO Free Usage
+            </div>
+            <h3 class="text-xl sm:text-2xl font-black text-white mb-2">AI Design Studio is Locked</h3>
+            <p class="text-xs sm:text-sm text-gray-300 max-w-md mx-auto mb-5 leading-relaxed">
+              Users must purchase a subscription to access the AI Design Studio or generate designs. Credits are automatically assigned immediately upon payment via Razorpay.
+            </p>
+
+            <div class="flex flex-col sm:flex-row gap-3 w-full max-w-sm">
+              <button type="button" class="btn btn-gold flex-1 py-3 px-4 rounded-xl font-black text-xs sm:text-sm justify-center shadow-lg" onclick="openSubscriptionModal()">
+                ⚡ Subscribe with Razorpay (from ₹99)
+              </button>
+              <button type="button" class="btn btn-outline-dark py-3 px-4 rounded-xl text-xs justify-center" onclick="openModal('upiModal')">
+                📱 Manual UPI Verification
+              </button>
+            </div>
+
+            <div class="mt-4 flex items-center gap-4 text-xxs text-gray-400">
+              <span>💎 100 to 1,000 Credits</span>
+              <span>•</span>
+              <span>🎨 Instant Visual Previews</span>
+              <span>•</span>
+              <span>⚡ Vector &amp; Prepress Exports</span>
+            </div>
+          </div>
+
+          <!-- Messages Feed -->
+          <div class="chatgpt-messages-feed flex-1 overflow-y-auto p-3 sm:p-5 flex flex-col gap-4" id="aiChatWindow">
+            <div class="ai-msg ai-msg-bot flex gap-3 items-start">
+              <div class="ai-avatar flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-br from-cyan-400 to-amber-400 flex items-center justify-center text-xs font-black text-black">
+                D
+              </div>
+              <div class="ai-bubble bg-navy-900 border border-slate-800 rounded-2xl rounded-tl-sm p-4 max-w-2xl text-sm text-gray-200">
+                <div class="font-bold text-white text-xs mb-1 flex items-center gap-1.5">
+                  <span>DESIGNHUB GLOBAL AI</span>
+                  <span class="text-cyan-400 text-xxs font-mono uppercase bg-cyan-950 px-1.5 py-0.5 rounded">Active Engine</span>
+                </div>
+                <p class="leading-relaxed mb-3">
+                  What design do you want to create? Speak, type, or upload a reference file — I will generate your visual design preview right here, and you can ask for revisions anytime (e.g., "change color to blue", "make the typography bolder").
+                </p>
+                <div class="flex flex-wrap gap-2 text-xs">
+                  <button type="button" class="ai-prompt-chip" onclick="setAiPrompt('Modern minimalist coffee shop logo with warm gold typography')">☕ Coffee Shop Logo</button>
+                  <button type="button" class="ai-prompt-chip" onclick="setAiPrompt('High-CTR YouTube thumbnail for a technology review video')">📱 YouTube Thumbnail</button>
+                  <button type="button" class="ai-prompt-chip" onclick="setAiPrompt('Executive business card design with embossed monogram')">💼 Executive Card</button>
+                  <button type="button" class="ai-prompt-chip" onclick="setAiPrompt('Event promotional flyer for international design conference')">🎨 Conference Flyer</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Attachment Preview Bar -->
+          <div id="aiFileBar" class="hidden px-4 py-2 bg-navy-900 border-t border-slate-800 flex items-center justify-between text-xs text-cyan-300">
+            <div class="flex items-center gap-2">
+              <span>📎 Reference Attached:</span>
+              <span id="aiFileName" class="font-mono text-white font-semibold">drawing.png</span>
+            </div>
+            <button type="button" class="text-gray-400 hover:text-red-400" onclick="removeAiFile()">✕ Remove</button>
+          </div>
+
+          <!-- Unified Input Capsule -->
+          <div class="chatgpt-input-area p-2 sm:p-3 bg-navy-900 border-t border-slate-800">
+            <input type="file" id="aiFileInput" accept="image/*,.pdf,.svg,.png,.jpg,.jpeg" class="hidden" onchange="handleAiFileChange(this)">
+
+            <div class="chatgpt-input-capsule flex items-center gap-2 bg-navy-950 border border-slate-700 hover:border-gold rounded-full px-3 py-1.5 sm:py-2 transition shadow-inner">
+              <!-- Attachment Button -->
+              <button type="button" class="chatgpt-btn-icon text-gray-400 hover:text-cyan-400 p-1.5 text-base" onclick="$('aiFileInput').click()" title="Attach Photo, Reference, or Logo">
+                📎
+              </button>
+
+              <!-- Voice Dictation Mic Button -->
+              <button type="button" id="aiMicBtn" class="chatgpt-btn-icon text-gray-400 hover:text-gold p-1.5 text-base" onclick="toggleAiVoice()" title="Speak in English, Hindi, or any language">
+                🎙️
+              </button>
+
+              <!-- Prominent Text Input -->
+              <input type="text" id="aiPromptInput" class="chatgpt-input-field flex-1 bg-transparent border-0 text-white text-sm outline-none placeholder-gray-500 px-1" placeholder="Describe your design or speak... (e.g. Modern logo, YouTube thumbnail, flyer)" onkeydown="if(event.key==='Enter') executeAiGeneration()" autocomplete="off">
+
+              <!-- Send / Generate Button -->
+              <button type="button" id="aiSendBtn" class="chatgpt-btn-send bg-gold hover:bg-amber-400 text-black font-black p-2 rounded-full w-8 h-8 flex items-center justify-center flex-shrink-0 transition" onclick="executeAiGeneration()" title="Generate with AI (10 Credits)">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Subtext note -->
+            <div class="text-center text-gray-500 text-xxs mt-2 flex items-center justify-center gap-2">
+              <span>⚡ 10 cr per generation</span>
+              <span>•</span>
+              <span>Follow-ups supported (e.g. "change color to blue")</span>
+              <span>•</span>
+              <span class="text-gray-400">Genuine PNG, JPG, PDF &amp; SVG Exports</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>

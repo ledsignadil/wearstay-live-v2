@@ -1,0 +1,869 @@
+  <!-- 1. LOGIN / AUTH MODAL -->
+  <div class="modal-overlay" id="loginModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <h3 style="margin:0;">Account Sign In</h3>
+          <span id="supabaseStatusPill" style="font-size:10px; padding:2px 8px; border-radius:9999px; font-weight:800; background:rgba(239,68,68,0.15); color:#F87171; border:1px solid rgba(239,68,68,0.3);">
+            Checking Supabase...
+          </span>
+        </div>
+        <button class="close-btn" onclick="closeModal('loginModal')">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <!-- Supabase Setup Helper Banner if unconfigured -->
+        <div id="supabaseConnectBanner" style="display:none; background:rgba(255,210,31,0.08); border:1px dashed var(--gold); border-radius:8px; padding:10px 12px; font-size:11px; color:#FDE68A;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <b>⚙️ Supabase Connection Required</b>
+            <button type="button" class="btn btn-gold" style="font-size:10px; padding:3px 8px;" onclick="toggleSupabaseQuickConfig()">
+              Connect Keys
+            </button>
+          </div>
+          <p style="margin:0; font-size:10.5px; color:#CBD5E1; line-height:1.4;">
+            Configure <b>SUPABASE_URL</b> &amp; <b>SUPABASE_ANON_KEY</b> in Vercel, or click "Connect Keys" to paste your Supabase Project URL &amp; Anon Key right now.
+          </p>
+          <div id="supabaseQuickConfigForm" style="display:none; margin-top:10px; border-top:1px solid rgba(255,210,31,0.2); padding-top:8px;">
+            <input type="text" id="quickSupabaseUrl" placeholder="https://your-project.supabase.co" class="input-field" style="font-size:11px; margin-bottom:6px;">
+            <input type="password" id="quickSupabaseAnonKey" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="input-field" style="font-size:11px; margin-bottom:6px;">
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-gold" style="flex:1; justify-content:center; font-size:11px; padding:6px;" onclick="saveManualSupabaseConfig()">
+                ✓ Save &amp; Connect Now
+              </button>
+              <button type="button" class="btn btn-outline-dark" style="font-size:11px; padding:6px;" onclick="clearManualSupabaseConfig()">
+                Clear
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Error notification box -->
+        <div id="loginErrorText" style="display:none; color:#FCA5A5; font-size:11.5px; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.35); padding:8px 12px; border-radius:6px; line-height:1.4;"></div>
+
+        <button class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:10px;" onclick="signInWithGoogle()">
+          <span style="font-weight:900; color:#4285F4; margin-right:6px;">G</span> Continue with Google
+        </button>
+        <div style="text-align:center; font-size:11px; color:var(--text-light-muted); margin:4px 0;">— OR WITH EMAIL —</div>
+        <div>
+          <label style="font-size:11px; color:#94A3B8;">Email Address</label>
+          <input type="email" id="loginEmail" placeholder="you@company.com" class="input-field" style="margin-top:4px;">
+        </div>
+        <div>
+          <label style="font-size:11px; color:#94A3B8;">Password</label>
+          <input type="password" id="loginPass" placeholder="••••••••" class="input-field" style="margin-top:4px;">
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button class="btn btn-gold" style="flex:1; border-radius:var(--radius-sm);" onclick="signInWithEmail()">Sign In</button>
+          <button class="btn btn-outline-dark" style="flex:1; border-radius:var(--radius-sm);" onclick="signUpWithEmail()">Create Account</button>
+        </div>
+        <button type="button" class="btn btn-outline-dark" style="width:100%; justify-content:center; font-size:11px; padding:7px; opacity:0.85;" onclick="sendMagicLinkOtp()">
+          ✉️ Send Magic Link / Email OTP
+        </button>
+        <small style="color:#94A3B8; font-size:10.5px; text-align:center; line-height:1.4;">
+          New accounts receive 10 Free Trial Credits for exports. Free manual canvas editing is always 100% free with zero credits deducted.
+        </small>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. USER DASHBOARD MODAL -->
+  <div class="modal-overlay" id="dashboardModal">
+    <div class="modal-card" style="max-width:580px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px;">User Account &amp; Project Dashboard</h3>
+          <small style="color:var(--gold); font-weight:700;">DESIGNHUB GLOBAL Creator Portal</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('dashboardModal')">✕</button>
+      </div>
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:14px; padding-right:4px;">
+        <!-- Profile Banner -->
+        <div style="background:var(--navy-950); padding:14px; border-radius:var(--radius-sm); border:1px solid var(--border-dark); display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-size:11px; color:#94A3B8;">Logged In As:</div>
+            <b id="dashUserEmail" style="color:#FFFFFF; font-size:14px;">Guest Creator</b>
+            <div id="dashTier" style="font-size:11px; color:var(--cyan); margin-top:2px;">Plan: Starter Trial</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:11px; color:#94A3B8;">Wallet Balance:</div>
+            <b id="dashCreditBalance" style="font-size:22px; color:var(--gold);">100</b>
+            <span style="font-size:11px; color:#94A3B8;">cr</span>
+          </div>
+        </div>
+
+        <!-- Saved Cloud Projects -->
+        <div style="background:var(--navy-950); padding:14px; border-radius:var(--radius-sm); border:1px solid var(--border-dark);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <b style="font-size:12px; color:#FFFFFF;">Your Saved Projects</b>
+            <button class="btn btn-outline-dark" style="font-size:10.5px; padding:3px 8px;" onclick="loadProjectsList()">🔄 Refresh</button>
+          </div>
+          <div id="dashProjectsList" style="font-size:11.5px; color:#94A3B8; max-height:160px; overflow-y:auto;">
+            Loading your cloud projects...
+          </div>
+        </div>
+
+        <!-- Credit Transaction Ledger -->
+        <div style="background:var(--navy-950); padding:14px; border-radius:var(--radius-sm); border:1px solid var(--border-dark);">
+          <div style="font-size:12px; font-weight:800; color:#FFFFFF; margin-bottom:8px;">Recent Credit History &amp; Exports</div>
+          <div id="dashTransactionHistory" style="font-size:11px; color:#94A3B8; max-height:140px; overflow-y:auto;">
+            <div style="padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.05); display:flex; justify-content:space-between;">
+              <span>Welcome Trial Grant</span>
+              <span style="color:#34D399;">+100 cr</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Subscription Upgrade Options -->
+        <div style="background:var(--navy-950); padding:14px; border-radius:var(--radius-sm); border:1px solid var(--border-dark);">
+          <div style="font-size:12px; font-weight:800; color:#FFFFFF; margin-bottom:8px;">💎 Upgrade Subscription &amp; Add Credits</div>
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
+            <div style="background:#081424; border:1px solid var(--border-dark); border-radius:8px; padding:8px; text-align:center;">
+              <div style="font-size:11px; font-weight:bold; color:#FFFFFF;">Starter</div>
+              <div style="font-size:14px; font-weight:900; color:var(--gold); margin:2px 0;">₹99</div>
+              <small style="font-size:9.5px; color:#94A3B8; display:block; margin-bottom:6px;">100 Credits</small>
+              <button class="btn btn-outline-dark" style="font-size:9.5px; padding:3px 6px; width:100%; justify-content:center;" onclick="closeModal('dashboardModal'); initiatePlanPurchase('starter', 99);">Pay ₹99</button>
+            </div>
+            <div style="background:#081424; border:1px solid var(--gold); border-radius:8px; padding:8px; text-align:center;">
+              <div style="font-size:11px; font-weight:bold; color:#FFFFFF;">Standard</div>
+              <div style="font-size:14px; font-weight:900; color:var(--gold); margin:2px 0;">₹299</div>
+              <small style="font-size:9.5px; color:var(--cyan); display:block; margin-bottom:6px;">400 Credits</small>
+              <button class="btn btn-gold" style="font-size:9.5px; padding:3px 6px; width:100%; justify-content:center; font-weight:bold;" onclick="closeModal('dashboardModal'); initiatePlanPurchase('standard', 299);">Pay ₹299</button>
+            </div>
+            <div style="background:#081424; border:1px solid var(--border-dark); border-radius:8px; padding:8px; text-align:center;">
+              <div style="font-size:11px; font-weight:bold; color:#FFFFFF;">Pro</div>
+              <div style="font-size:14px; font-weight:900; color:var(--gold); margin:2px 0;">₹599</div>
+              <small style="font-size:9.5px; color:#C084FC; display:block; margin-bottom:6px;">1,000 Credits</small>
+              <button class="btn btn-outline-dark" style="font-size:9.5px; padding:3px 6px; width:100%; justify-content:center;" onclick="closeModal('dashboardModal'); initiatePlanPurchase('pro', 599);">Pay ₹599</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dashboard Actions -->
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-gold" style="flex:1; font-size:12px;" onclick="closeModal('dashboardModal'); openSubscriptionModal();">
+            💎 Open Full Plan Selector
+          </button>
+          <button class="btn btn-outline-dark" style="font-size:12px;" onclick="handleSignOut()">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. UNIVERSAL FILE CONVERTER MODAL -->
+  <div class="modal-overlay" id="converterModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Universal File Converter</h3>
+        <button class="close-btn" onclick="closeModal('converterModal')">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <p style="font-size:12px; color:var(--text-light-muted); margin:0;">
+          Convert any raster image, vector graphic, or prepress layout into genuine PNG, JPG, WebP, SVG, or PDF formats.
+        </p>
+        <div style="border:2px dashed var(--border-dark-light); border-radius:var(--radius-md); padding:20px; text-align:center; cursor:pointer;" onclick="document.getElementById('convFileInput').click()">
+          <span style="font-size:28px;">📤</span>
+          <div style="font-size:12px; font-weight:700; color:#FFFFFF; margin-top:6px;" id="converterFileName">Click to select file to convert</div>
+          <small style="color:#94A3B8;">Supports PNG, JPG, SVG, WebP, PDF (Up to 50MB)</small>
+          <input type="file" id="convFileInput" style="display:none;" accept="image/*,.svg,.pdf,.webp" onchange="handleConverterUpload(this.files[0])">
+        </div>
+        <div>
+          <label style="font-size:11px; color:#94A3B8;">Target Format:</label>
+          <select id="converterTargetFormat" class="select-field" style="margin-top:4px;">
+            <option value="png">PNG (High-Resolution Transparent)</option>
+            <option value="jpg">JPG (High-Quality Photographic)</option>
+            <option value="webp">WebP (Optimized Next-Gen)</option>
+            <option value="svg">SVG (Scalable Vector XML)</option>
+            <option value="pdf">PDF (Print-Ready Document)</option>
+          </select>
+        </div>
+        <button class="btn btn-gold" style="width:100%; border-radius:var(--radius-sm);" onclick="executeConversion()">
+          Convert &amp; Download Now ⚡
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. SAVED PROJECTS MODAL -->
+  <div class="modal-overlay" id="savedProjectsModal">
+    <div class="modal-card" style="max-width:620px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px;">My Saved Cloud Projects</h3>
+          <small style="color:var(--cyan); font-weight:700;">Reopen any saved design in Design Studio</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('savedProjectsModal')">✕</button>
+      </div>
+      <div id="savedProjectsGrid" style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:10px; padding-right:4px;">
+        <div style="text-align:center; padding:30px; color:#94A3B8; font-size:12px;">
+          Loading saved projects...
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. SUBSCRIPTION & CREDIT PLANS MODAL -->
+  <div class="modal-overlay" id="subscriptionModal">
+    <div class="modal-card" style="max-width:680px; max-height:90vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:22px;">💎</span>
+          <div>
+            <h3 style="margin:0; font-size:16px;">Credit Wallet &amp; Subscriptions</h3>
+            <small style="color:var(--gold); font-weight:700;">DESIGNHUB GLOBAL Production Plans</small>
+          </div>
+        </div>
+        <button class="close-btn" onclick="closeModal('subscriptionModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:14px; padding-right:4px;">
+        <!-- Plans Grid -->
+        <!-- Plans Grid -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px;" id="modalPlansGrid">
+          <!-- Starter -->
+          <div class="modal-plan-card" id="modalPlan_starter" onclick="selectPlanInModal('starter', 99)" style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; transition:all 0.2s;">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <b style="color:#FFFFFF; font-size:14px;">Starter</b>
+                <span id="dot_starter" class="plan-radio-dot" style="width:14px; height:14px; border-radius:50%; border:2px solid #64748B; display:inline-block;"></span>
+              </div>
+              <div style="font-size:22px; font-weight:900; color:var(--gold); margin:4px 0;">₹99</div>
+              <small style="color:#94A3B8; font-size:10.5px; display:block; margin-bottom:8px;">7 Days • 100 Credits</small>
+              <ul style="font-size:10.5px; color:#CBD5E1; padding-left:14px; margin:0 0 12px 0; line-height:1.5;">
+                <li>100 Production Credits</li>
+                <li>PNG &amp; JPG (5 cr)</li>
+                <li>PDF &amp; SVG (10–15 cr)</li>
+                <li>Full Studio Access</li>
+              </ul>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <button type="button" class="btn btn-outline-dark" style="width:100%; font-size:11px; justify-content:center; padding:7px; font-weight:800;" onclick="event.stopPropagation(); selectPlanInModal('starter', 99); triggerRazorpayCheckout('starter', 99);">
+                ⚡ Pay ₹99
+              </button>
+              <a href="https://rzp.io/rzp/Tj1gzE0W" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; font-size:10px; justify-content:center; padding:5px; opacity:0.8;" onclick="event.stopPropagation(); return handleDirectPlanLinkClick(event, 'starter', 'https://rzp.io/rzp/Tj1gzE0W');">
+                🔗 Link ↗
+              </a>
+            </div>
+          </div>
+
+          <!-- Standard (Default) -->
+          <div class="modal-plan-card active-plan-card" id="modalPlan_standard" onclick="selectPlanInModal('standard', 299)" style="background:var(--navy-950); border:2px solid var(--gold); border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; position:relative; box-shadow:0 0 16px rgba(255,210,31,0.15); transition:all 0.2s;">
+            <div style="position:absolute; top:-10px; right:10px; background:var(--gold); color:#000; font-size:9px; font-weight:800; padding:2px 8px; border-radius:9999px;">
+              POPULAR
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <b style="color:#FFFFFF; font-size:14px;">Standard</b>
+                <span id="dot_standard" class="plan-radio-dot" style="width:14px; height:14px; border-radius:50%; border:2px solid var(--gold); background:var(--gold); display:inline-block;"></span>
+              </div>
+              <div style="font-size:22px; font-weight:900; color:var(--gold); margin:4px 0;">₹299</div>
+              <small style="color:#94A3B8; font-size:10.5px; display:block; margin-bottom:8px;">30 Days • 400 Credits</small>
+              <ul style="font-size:10.5px; color:#CBD5E1; padding-left:14px; margin:0 0 12px 0; line-height:1.5;">
+                <li>400 Production Credits</li>
+                <li>PNG, JPG, PDF &amp; SVG</li>
+                <li>Unlimited Cloud Saves</li>
+                <li>Priority AI Speed</li>
+              </ul>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <button type="button" class="btn btn-gold" style="width:100%; font-size:11px; justify-content:center; padding:7px; font-weight:800;" onclick="event.stopPropagation(); selectPlanInModal('standard', 299); triggerRazorpayCheckout('standard', 299);">
+                ⚡ Pay ₹299
+              </button>
+              <a href="https://rzp.io/rzp/Gxt5x3B" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; font-size:10px; justify-content:center; padding:5px; opacity:0.8;" onclick="event.stopPropagation(); return handleDirectPlanLinkClick(event, 'standard', 'https://rzp.io/rzp/Gxt5x3B');">
+                🔗 Link ↗
+              </a>
+            </div>
+          </div>
+
+          <!-- Pro -->
+          <div class="modal-plan-card" id="modalPlan_pro" onclick="selectPlanInModal('pro', 599)" style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; cursor:pointer; transition:all 0.2s;">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <b style="color:#FFFFFF; font-size:14px;">Pro</b>
+                <span id="dot_pro" class="plan-radio-dot" style="width:14px; height:14px; border-radius:50%; border:2px solid #64748B; display:inline-block;"></span>
+              </div>
+              <div style="font-size:22px; font-weight:900; color:var(--gold); margin:4px 0;">₹599</div>
+              <small style="color:#94A3B8; font-size:10.5px; display:block; margin-bottom:8px;">30 Days • 1,000 Credits</small>
+              <ul style="font-size:10.5px; color:#CBD5E1; padding-left:14px; margin:0 0 12px 0; line-height:1.5;">
+                <li>1,000 Production Credits</li>
+                <li>All File Formats</li>
+                <li>Multi-turn AI Revisions</li>
+                <li>Rollover Unused Credits</li>
+              </ul>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:4px;">
+              <button type="button" class="btn btn-outline-dark" style="width:100%; font-size:11px; justify-content:center; padding:7px; font-weight:800;" onclick="event.stopPropagation(); selectPlanInModal('pro', 599); triggerRazorpayCheckout('pro', 599);">
+                ⚡ Pay ₹599
+              </button>
+              <a href="https://rzp.io/rzp/40VNFnfR" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; font-size:10px; justify-content:center; padding:5px; opacity:0.8;" onclick="event.stopPropagation(); return handleDirectPlanLinkClick(event, 'pro', 'https://rzp.io/rzp/40VNFnfR');">
+                🔗 Link ↗
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Checkout Action Box -->
+        <div style="background:rgba(8,20,36,0.95); border:1px solid var(--border-dark); border-radius:10px; padding:14px; font-size:12px;">
+          <!-- Sign in alert if guest -->
+          <div id="subAuthWarning" style="display:none; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:11.5px; color:#FCA5A5;">
+            ⚠️ <b>Sign in required:</b> <a href="javascript:void(0)" onclick="closeModal('subscriptionModal'); openModal('loginModal')" style="color:var(--gold); font-weight:bold; text-decoration:underline;">Click here to Sign In or Create an Account</a> so your credits (100 / 400 / 1,000) are securely linked to your profile!
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+            <span style="font-weight:700; color:#FFFFFF;">Selected Subscription:</span>
+            <span id="modalSelectedPlanBadge" style="color:var(--gold); font-weight:800; font-size:12px; background:rgba(255,210,31,0.1); padding:2px 8px; border-radius:6px; border:1px solid rgba(255,210,31,0.25);">
+              Standard Plan (₹299 • 400 Credits)
+            </span>
+          </div>
+
+          <!-- Razorpay Main Button & Direct Link Button -->
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <button type="button" class="btn btn-gold" id="btnRazorpayModalCheckout" style="width:100%; justify-content:center; font-size:13.5px; font-weight:900; padding:12px; border-radius:8px; box-shadow:0 4px 16px rgba(255,210,31,0.3); transition:all 0.2s;" onclick="triggerRazorpayCheckout(window.currentSelectedPlan, window.currentSelectedPrice)">
+              ⚡ Pay ₹299 with Razorpay (Instant In-App)
+            </button>
+            <a id="btnRazorpayDirectModalLink" href="https://rzp.io/rzp/Gxt5x3B" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; justify-content:center; font-size:12px; padding:10px;" onclick="return handleDirectPlanLinkClick(event, window.currentSelectedPlan, this.href)">
+              🔗 Open Official Razorpay Page (rzp.io) ↗
+            </a>
+            <div id="razorpayCheckoutError" style="display:none; color:#F87171; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); padding:8px 12px; border-radius:6px; font-size:11.5px; text-align:center;"></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; flex-wrap:wrap; gap:6px;">
+              <span style="font-size:10.5px; color:#94A3B8;">🔒 256-Bit Encrypted via Official Razorpay Gateway</span>
+              <button type="button" class="text-xs text-gray-400 hover:text-white" onclick="closeModal('subscriptionModal'); openModal('upiModal');" style="background:none; border:none; cursor:pointer; text-decoration:underline;">
+                Prefer Direct UPI QR? Click here
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. UPI PAYMENT MODAL -->
+  <div class="modal-overlay" id="upiModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📱 Instant UPI Payment</h3>
+        <button class="close-btn" onclick="closeModal('upiModal')">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:14px; text-align:center;">
+        <div style="background:#061424; border:1px dashed var(--gold); border-radius:var(--radius-md); padding:14px;">
+          <div style="font-size:11px; color:#94A3B8; margin-bottom:4px;">Official UPI Merchant ID for DESIGNHUB GLOBAL:</div>
+          <div style="font-size:18px; font-weight:900; color:var(--cyan); letter-spacing:0.5px;">ledsignadil@oksbi</div>
+          <div style="font-size:11px; color:#E2E8F0; margin-top:4px;">Recipient: DESIGNHUB GLOBAL (+91 9211880426)</div>
+        </div>
+        <div style="display:flex; justify-content:center; margin:2px 0;">
+          <img id="upiDynamicQr" src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=upi://pay?pa=ledsignadil@oksbi%26pn=DESIGNHUB%20GLOBAL%26cu=INR" alt="UPI QR Code" style="width:160px; height:160px; border-radius:12px; border:2px solid var(--gold); background:#fff; padding:6px;" loading="lazy">
+        </div>
+        <div style="font-size:12px; color:var(--gold); font-weight:700;">Scan with Google Pay, PhonePe, Paytm, or BHIM</div>
+
+        <!-- Enter UPI Reference -->
+        <div style="background:var(--navy-950); padding:10px; border-radius:8px; border:1px solid var(--border-dark); text-align:left;">
+          <label style="font-size:11px; color:#94A3B8; display:block; margin-bottom:4px;">After payment, enter 12-digit UPI Reference / UTR Number for Owner Verification:</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="upiRefNumber" placeholder="e.g. 409281928371" class="input-field" style="font-size:11.5px; padding:6px 8px;">
+            <button class="btn btn-gold" style="font-size:11px; padding:6px 12px; white-space:nowrap;" onclick="claimUpiPayment()">Submit UTR</button>
+          </div>
+          <small style="color:#94A3B8; font-size:10px; display:block; margin-top:4px; line-height:1.3;">
+            ℹ️ Direct UPI payments are reviewed and approved by owner (<b class="text-gold">ledsignadil@gmail.com</b>) upon bank settlement. For instant automated credit activation, use our official Razorpay checkout option.
+          </small>
+        </div>
+
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-outline-dark" style="flex:1; border-radius:var(--radius-sm);" onclick="copyUpiId()">📋 Copy UPI ID</button>
+          <button class="btn btn-green" style="flex:1; border-radius:var(--radius-sm);" onclick="openUpiIntent()">⚡ Open UPI App</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. WRITE CUSTOMER REVIEW MODAL -->
+  <div class="modal-overlay" id="writeReviewModal">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:20px;">✍️</span>
+          <div>
+            <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Submit Customer Review</h3>
+            <small style="color:var(--cyan); font-weight:700;">Transparent &amp; Moderated Community Feedback</small>
+          </div>
+        </div>
+        <button class="close-btn" onclick="closeModal('writeReviewModal')">✕</button>
+      </div>
+
+      <form id="writeReviewForm" onsubmit="event.preventDefault(); submitCustomerReview();" style="display:flex; flex-direction:column; gap:12px; margin-top:10px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Your Name / Studio Name *</label>
+            <input type="text" id="revName" required placeholder="e.g. Adil Khan / Apex Design" class="input-field" style="font-size:12px;">
+          </div>
+          <div>
+            <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Email (Private for verification) *</label>
+            <input type="email" id="revContact" required placeholder="you@company.com" class="input-field" style="font-size:12px;">
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:10px;">
+          <div>
+            <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Category / Tool Used</label>
+            <select id="revProduct" class="select-field" style="font-size:12px;">
+              <option value="Logo & Brand Identity" selected>Logo &amp; Brand Identity</option>
+              <option value="Poster & Advertising Creative">Poster &amp; Advertising Creative</option>
+              <option value="Vector SVG Export & CAD">Vector SVG Export &amp; CAD</option>
+              <option value="AI Design Assistant">AI Design Assistant</option>
+              <option value="Prepress 300 DPI PDF">Prepress 300 DPI PDF</option>
+              <option value="Universal File Converter">Universal File Converter</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Star Rating</label>
+            <select id="revRating" class="select-field" style="font-size:12px; color:#F59E0B; font-weight:700;">
+              <option value="5" selected>★★★★★ (5/5 Excellent)</option>
+              <option value="4">★★★★☆ (4/5 Very Good)</option>
+              <option value="3">★★★☆☆ (3/5 Average)</option>
+              <option value="2">★★☆☆☆ (2/5 Below Average)</option>
+              <option value="1">★☆☆☆☆ (1/5 Poor)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Order / Download Ref (Optional)</label>
+          <input type="text" id="revOrderRef" placeholder="e.g. DH-EXP-1002" class="input-field" style="font-size:12px;">
+        </div>
+
+        <div>
+          <label style="font-size:11px; color:#94A3B8; font-weight:700; display:block; margin-bottom:4px;">Your Feedback &amp; Experience *</label>
+          <textarea id="revFeedback" required rows="3" placeholder="Share your experience with design creation, export accuracy, or file quality..." class="input-field" style="font-size:12px; resize:vertical;"></textarea>
+        </div>
+
+        <label style="display:flex; align-items:flex-start; gap:8px; font-size:11px; color:#CBD5E1; cursor:pointer;">
+          <input type="checkbox" id="revConsent" required style="margin-top:2px;">
+          <span>I confirm this review is based on genuine interaction with DESIGNHUB GLOBAL.</span>
+        </label>
+
+        <button type="submit" class="btn btn-gold" style="width:100%; justify-content:center; padding:12px; font-size:13px; font-weight:800;">
+          Submit Review for Verification →
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 8. ALL REVIEWS & VERIFICATION POLICY MODAL -->
+  <div class="modal-overlay" id="allReviewsModal">
+    <div class="modal-card" style="max-width:580px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Customer Feedback &amp; Verification Policy</h3>
+          <small style="color:var(--cyan); font-weight:700;">DESIGNHUB GLOBAL Authenticity Constitution</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('allReviewsModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:14px; padding-right:4px; font-size:12px; color:#E2E8F0; line-height:1.6;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--gold); font-size:13px;">1. Verification Standards</b>
+          <p style="margin:4px 0 0 0; color:#94A3B8;">
+            A review is designated with a "Verified Client" badge only when verified against an authentic user account or export transaction.
+          </p>
+        </div>
+
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan); font-size:13px;">2. Zero Simulated or Bought Reviews</b>
+          <p style="margin:4px 0 0 0; color:#94A3B8;">
+            We never purchase or fabricate testimonials. Historical references to unrelated retail shops have been completely decommissioned.
+          </p>
+        </div>
+
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:#FFFFFF; font-size:13px;">3. Direct Support &amp; Dispute Channel</b>
+          <p style="margin:4px 0 0 0; color:#94A3B8;">
+            Any user can contact the owner directly at <b>ledsignadil@gmail.com</b> or WhatsApp at <b>+91 9211880426</b>.
+          </p>
+        </div>
+
+        <button class="btn btn-gold" style="width:100%; justify-content:center; padding:11px;" onclick="closeModal('allReviewsModal'); openModal('writeReviewModal');">
+          ✍️ Submit Your Honest Review
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 9. PRIVACY POLICY MODAL -->
+  <div class="modal-overlay" id="policyModal">
+    <div class="modal-card" style="max-width:620px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Privacy Policy</h3>
+          <small style="color:var(--gold); font-weight:700;">DESIGNHUB GLOBAL (wearstay.com)</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('policyModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px; padding-right:4px; font-size:12px; color:#E2E8F0; line-height:1.6;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--gold);">1. User Data Confidentiality</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            We respect your privacy. User drawings, uploaded reference files, logos, and generated project data are treated as private property. We do not sell or monetize personal or design assets.
+          </p>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan);">2. Authentication &amp; Sessions</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            Authentication is verified through secure tokens (Google Sign-In / Supabase / Server JWT). Passwords are never stored in plaintext.
+          </p>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:#FFFFFF);">3. Payment Processing</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            Payment transactions are processed by certified gateways (Razorpay, verified UPI merchant protocols). We never store or log credit card or banking credentials.
+          </p>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border-dark); padding-top:10px; margin-top:8px; text-align:right;">
+        <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 16px;" onclick="closeModal('policyModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10. TERMS OF SERVICE MODAL -->
+  <div class="modal-overlay" id="termsModal">
+    <div class="modal-card" style="max-width:620px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Terms of Service</h3>
+          <small style="color:var(--gold); font-weight:700;">DESIGNHUB GLOBAL</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('termsModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px; padding-right:4px; font-size:12px; color:#E2E8F0; line-height:1.6;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--gold);">1. Software &amp; Platform License</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            DESIGNHUB GLOBAL grants you access to design tools, vector drafting, AI assistance, and file export services. You retain full copyright over designs created or uploaded by you.
+          </p>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan);">2. Credits &amp; Subscriptions</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            Subscriptions provide a credit wallet grant valid for the specified period (Starter: 7 days, Standard/Pro: 30 days). Unused credits rollover on timely subscription renewal.
+          </p>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border-dark); padding-top:10px; margin-top:8px; text-align:right;">
+        <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 16px;" onclick="closeModal('termsModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11. CANCELLATION & REFUND POLICY MODAL -->
+  <div class="modal-overlay" id="refundModal">
+    <div class="modal-card" style="max-width:620px; max-height:85vh; display:flex; flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Cancellation &amp; Refund Policy</h3>
+          <small style="color:var(--gold); font-weight:700;">Transparent Credit &amp; Payment Safeguards</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('refundModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:12px; padding-right:4px; font-size:12px; color:#E2E8F0; line-height:1.6;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--gold);">1. Export Failure Credit Refund</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            If an export fails to generate or download due to a server or network glitch after credits were deducted, credits are automatically refunded to your wallet via our idempotent ledger.
+          </p>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan);">2. Subscription Cancellation</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            You can manage or cancel your plan at any time through your dashboard or by contacting ledsignadil@gmail.com. You will retain access to your plan and remaining credits until the end of your billing cycle.
+          </p>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:#FFFFFF;">3. Dispute Resolution</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            For any billing discrepancies, contact owner support directly at <b>ledsignadil@gmail.com</b>. We resolve legitimate issues within 24–48 hours.
+          </p>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border-dark); padding-top:10px; margin-top:8px; text-align:right;">
+        <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 16px;" onclick="closeModal('refundModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 12. AI LIMITATIONS & EXPORT FORMATS MODAL -->
+  <div class="modal-overlay" id="aiLimitsModal">
+    <div class="modal-card" style="max-width:620px;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">AI Limitations &amp; Export Formats</h3>
+          <small style="color:var(--cyan); font-weight:700;">Engine Capabilities &amp; Transparency</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('aiLimitsModal')">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:12px; font-size:12px; color:#E2E8F0; line-height:1.6;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--gold);">Real Supported Formats:</b>
+          <ul style="margin:6px 0 0 16px; padding:0; color:#CBD5E1;">
+            <li><b>PNG (5 credits):</b> High-resolution 300 DPI raster with optional transparency.</li>
+            <li><b>JPG (5 credits):</b> High-quality photographic raster format.</li>
+            <li><b>PDF (10 credits):</b> Vector-embedded prepress multi-unit document via jsPDF.</li>
+            <li><b>SVG (15 credits):</b> 100% scalable vector XML with paths, shapes, and text.</li>
+          </ul>
+        </div>
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan);">CorelDRAW (.CDR) Status:</b>
+          <p style="margin:4px 0 0 0; color:#CBD5E1;">
+            Direct binary CorelDRAW (.CDR) export is currently <i>Coming Soon</i>. We do NOT rename files to fake CDR exports. Please download <b>SVG</b> or <b>PDF</b>, which import directly into CorelDRAW as fully editable vector curves.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 13. CONTACT & SUPPORT MODAL -->
+  <div class="modal-overlay" id="contactModal">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Contact &amp; Owner Support</h3>
+          <small style="color:var(--gold); font-weight:700;">Direct Creator Assistance</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('contactModal')">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:12px; font-size:12px; color:#E2E8F0;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:8px;">
+          <div>
+            <span style="color:#94A3B8; display:block;">✉️ Owner Email:</span>
+            <b style="color:#FFFFFF; font-size:14px;">ledsignadil@gmail.com</b>
+          </div>
+          <div>
+            <span style="color:#94A3B8; display:block;">💬 WhatsApp Orders:</span>
+            <a href="https://wa.me/919211880426" target="_blank" rel="noopener" style="color:#25D366; font-size:14px; text-decoration:none; font-weight:700;">+91 9211880426</a>
+          </div>
+          <div>
+            <span style="color:#94A3B8; display:block;">📞 Direct Call Helpline:</span>
+            <a href="tel:+919354944438" style="color:var(--cyan); font-size:14px; text-decoration:none; font-weight:700;">+91 9354944438</a>
+          </div>
+          <div>
+            <span style="color:#94A3B8; display:block;">🌐 Official Domain:</span>
+            <span style="color:var(--cyan);">https://www.wearstay.com</span>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <a href="mailto:ledsignadil@gmail.com" class="btn btn-gold" style="flex:1; justify-content:center; text-decoration:none; padding:10px;">
+            ✉️ Email Us
+          </a>
+          <a href="https://wa.me/919211880426" target="_blank" rel="noopener" class="btn btn-green" style="flex:1; justify-content:center; text-decoration:none; padding:10px;">
+            💬 WhatsApp
+          </a>
+          <a href="tel:+919354944438" class="btn btn-cyan" style="flex:1; justify-content:center; text-decoration:none; padding:10px;">
+            📞 Call
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 14. OWNER ADMIN DASHBOARD (RESTRICTED TO ledsignadil@gmail.com) -->
+  <div class="modal-overlay" id="adminDashboardModal">
+    <div class="modal-card" style="max-width:920px; width:95%; max-height:90vh; display:flex; flex-direction:column; padding:20px;">
+      <div class="modal-head" style="margin-bottom:12px; border-bottom:1px solid var(--border-dark); padding-bottom:10px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:22px;">⚙️</span>
+          <div>
+            <h3 style="margin:0; font-size:16px; color:#FFFFFF;">DESIGNHUB GLOBAL — Owner Administration Console</h3>
+            <small style="color:var(--gold); font-weight:700;">Restricted to Verified Owner (ledsignadil@gmail.com)</small>
+          </div>
+        </div>
+        <button class="close-btn" onclick="closeModal('adminDashboardModal')">✕</button>
+      </div>
+
+      <div style="overflow-y:auto; flex:1; display:flex; flex-direction:column; gap:16px; padding-right:4px;">
+        <!-- Metrics Strip -->
+        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:10px;" id="adminMetricsStrip">
+          <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; text-align:center;">
+            <span style="color:#94A3B8; font-size:11px; display:block;">Total Accounts</span>
+            <b id="adminStatUsers" style="font-size:22px; color:#FFFFFF;">1</b>
+          </div>
+          <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; text-align:center;">
+            <span style="color:#94A3B8; font-size:11px; display:block;">Active Subscriptions</span>
+            <b id="adminStatSubs" style="font-size:22px; color:var(--cyan);">0</b>
+          </div>
+          <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; text-align:center;">
+            <span style="color:#94A3B8; font-size:11px; display:block;">Total Credits Granted</span>
+            <b id="adminStatCredits" style="font-size:22px; color:var(--gold);">100</b>
+          </div>
+          <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:12px; text-align:center;">
+            <span style="color:#94A3B8; font-size:11px; display:block;">Total Exports Logged</span>
+            <b id="adminStatExports" style="font-size:22px; color:#34D399;">0</b>
+          </div>
+        </div>
+
+        <!-- Plan & Export Cost Configuration (Editable) -->
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <b style="font-size:13px; color:#FFFFFF;">Editable Plan Pricing &amp; Credit Grants</b>
+            <button class="btn btn-gold" style="font-size:11px; padding:4px 12px;" onclick="saveAdminPlanConfig()">Save Plan Settings</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; font-size:11.5px;">
+            <!-- Starter Plan Config -->
+            <div style="background:rgba(255,255,255,0.02); padding:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.06);">
+              <b style="color:#FFFFFF; display:block; margin-bottom:6px;">Starter Plan (7 Days):</b>
+              <label style="color:#94A3B8; font-size:10.5px;">Price (INR ₹):</label>
+              <input type="number" id="cfgStarterPrice" value="99" class="input-field" style="font-size:11px; padding:4px 6px; margin-bottom:6px;">
+              <label style="color:#94A3B8; font-size:10.5px;">Credits Granted:</label>
+              <input type="number" id="cfgStarterCredits" value="100" class="input-field" style="font-size:11px; padding:4px 6px;">
+            </div>
+
+            <!-- Standard Plan Config -->
+            <div style="background:rgba(255,255,255,0.02); padding:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.06);">
+              <b style="color:var(--cyan); display:block; margin-bottom:6px;">Standard Plan (30 Days):</b>
+              <label style="color:#94A3B8; font-size:10.5px;">Price (INR ₹):</label>
+              <input type="number" id="cfgStandardPrice" value="299" class="input-field" style="font-size:11px; padding:4px 6px; margin-bottom:6px;">
+              <label style="color:#94A3B8; font-size:10.5px;">Credits Granted:</label>
+              <input type="number" id="cfgStandardCredits" value="400" class="input-field" style="font-size:11px; padding:4px 6px;">
+            </div>
+
+            <!-- Pro Plan Config -->
+            <div style="background:rgba(255,255,255,0.02); padding:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.06);">
+              <b style="color:var(--gold); display:block; margin-bottom:6px;">Pro Plan (30 Days):</b>
+              <label style="color:#94A3B8; font-size:10.5px;">Price (INR ₹):</label>
+              <input type="number" id="cfgProPrice" value="599" class="input-field" style="font-size:11px; padding:4px 6px; margin-bottom:6px;">
+              <label style="color:#94A3B8; font-size:10.5px;">Credits Granted:</label>
+              <input type="number" id="cfgProCredits" value="1000" class="input-field" style="font-size:11px; padding:4px 6px;">
+            </div>
+          </div>
+
+          <!-- Export Cost Settings -->
+          <div style="margin-top:12px; border-top:1px solid rgba(255,255,255,0.08); padding-top:10px;">
+            <b style="font-size:12px; color:#FFFFFF; display:block; margin-bottom:6px;">Export Costs per Download (Credits):</b>
+            <div style="display:flex; gap:12px; font-size:11px;">
+              <div style="flex:1;">
+                <label style="color:#94A3B8;">PNG Image:</label>
+                <input type="number" id="cfgCostPng" value="5" class="input-field" style="font-size:11px; padding:4px 6px;">
+              </div>
+              <div style="flex:1;">
+                <label style="color:#94A3B8;">JPG Photo:</label>
+                <input type="number" id="cfgCostJpg" value="5" class="input-field" style="font-size:11px; padding:4px 6px;">
+              </div>
+              <div style="flex:1;">
+                <label style="color:#94A3B8;">PDF Document:</label>
+                <input type="number" id="cfgCostPdf" value="10" class="input-field" style="font-size:11px; padding:4px 6px;">
+              </div>
+              <div style="flex:1;">
+                <label style="color:#94A3B8;">SVG Vector:</label>
+                <input type="number" id="cfgCostSvg" value="15" class="input-field" style="font-size:11px; padding:4px 6px;">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Payments Ledger -->
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:14px;">
+          <b style="font-size:13px; color:#FFFFFF; display:block; margin-bottom:8px;">Verified Payments &amp; UPI Claims</b>
+          <div id="adminPaymentsList" style="font-size:11.5px; color:#94A3B8; max-height:160px; overflow-y:auto;">
+            Loading transactions ledger...
+          </div>
+        </div>
+
+        <!-- Audit Log -->
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:8px; padding:14px;">
+          <b style="font-size:13px; color:#FFFFFF; display:block; margin-bottom:8px;">Security Audit Log</b>
+          <div id="adminAuditLogList" style="font-size:11px; color:#64748B; max-height:120px; overflow-y:auto;">
+            Loading security logs...
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 15. SINGLE FILE EXPORT & GITHUB UPLOAD MODAL -->
+  <div class="modal-overlay" id="singleFileModal">
+    <div class="modal-card" style="max-width:580px;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">Single-File index.html Export</h3>
+          <small style="color:var(--gold); font-weight:700;">Direct GitHub &amp; Vercel Deployment</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('singleFileModal')">✕</button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:14px; font-size:12px; color:#E2E8F0;">
+        <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:10px; padding:14px;">
+          <b style="color:var(--cyan); font-size:13px; display:block; margin-bottom:6px;">🚀 GitHub Upload Instructions (सरल हिंदी में):</b>
+          <ol style="margin:0; padding-left:18px; color:#CBD5E1; line-height:1.7;">
+            <li>नीचे <b>"📥 Download index.html"</b> बटन दबाकर फ़ाइल अपने फ़ोन/कंप्यूटर में सेव करें।</li>
+            <li>या <b>"📋 Copy Full Code"</b> बटन दबाकर पूरा कोड क्लिपबोर्ड पर कॉपी करें।</li>
+            <li>अपने <b>GitHub Repository</b> पर जाएँ और रूट (main branch) में मौजूद <code>index.html</code> को इस फ़ाइल से बदलें / पेस्ट करें।</li>
+            <li><b>Commit changes</b> करते ही Vercel अपने आप <code>https://www.wearstay.com</code> पर नया ऐप लाइव कर देगा।</li>
+          </ol>
+        </div>
+
+        <div style="background:rgba(255,210,31,0.06); border:1px dashed var(--gold); border-radius:10px; padding:12px; font-size:11.5px; color:#E2E8F0;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+            <span>⚡ Configured Owner Email:</span>
+            <b style="color:#FFF;">ledsignadil@gmail.com</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+            <span>💬 Official WhatsApp:</span>
+            <b style="color:#25D366;">+91 9211880426</b>
+          </div>
+          <div style="display:flex; justify-content:space-between;">
+            <span>💳 UPI Merchant ID:</span>
+            <b style="color:var(--gold);">ledsignadil@oksbi</b>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px;">
+          <button class="btn btn-gold" style="flex:1; justify-content:center; padding:12px; font-size:13px; font-weight:800;" onclick="downloadSingleFileHtml()">
+            📥 Download index.html
+          </button>
+          <button class="btn btn-outline-dark" style="flex:1; justify-content:center; padding:12px; font-size:13px; font-weight:700;" onclick="copySingleFileHtml()">
+            📋 Copy Full Code
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 16. CUSTOMER ORDER TRACKING MODAL -->
+  <div class="modal-overlay" id="customerOrderTrackingModal">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0; font-size:16px; color:#FFFFFF;">📦 Order Tracking</h3>
+          <small style="color:var(--gold); font-weight:700;">DESIGNHUB GLOBAL Advertising &amp; Signage</small>
+        </div>
+        <button class="close-btn" onclick="closeModal('customerOrderTrackingModal')">✕</button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:12px; font-size:12px;">
+        <p style="color:#94A3B8; margin:0; line-height:1.5;">
+          Enter your <b>Order ID</b> (e.g. <code>DH-MFG-12345</code>) or your registered <b>Contact / WhatsApp Number</b> to check production and dispatch status.
+        </p>
+
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="orderTrackInput" class="input-dark" placeholder="Enter Order # or Phone Number" style="flex:1; padding:9px 12px; font-size:12px;" onkeydown="if(event.key==='Enter') trackCustomerOrder();" />
+          <button class="btn btn-gold" style="padding:9px 16px; font-size:12px; font-weight:bold; white-space:nowrap;" onclick="trackCustomerOrder()">
+            Track Order
+          </button>
+        </div>
+
+        <div id="orderTrackResult"></div>
+
+        <div style="background:rgba(37,211,102,0.06); border:1px solid rgba(37,211,102,0.25); border-radius:8px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+          <div style="color:#CBD5E1; font-size:11.5px;">
+            Need immediate help? Direct helpline:
+          </div>
+          <a href="https://wa.me/919211880426?text=Hello%20DESIGNHUB%20GLOBAL,%20I%20need%20help%20tracking%20my%20order" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="color:#25D366; border-color:#25D366; padding:4px 10px; font-size:11px; text-decoration:none;">
+            💬 WhatsApp (+91 9211880426)
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST ALERT -->
+  <div id="toast"></div>

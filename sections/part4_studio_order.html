@@ -1,0 +1,524 @@
+    <!-- DESIGN STUDIO & PRODUCTION EXPORT HUB -->
+    <section id="studio" class="studio-order-section w-full max-w-full px-3 sm:px-6">
+      <div class="studio-order-grid w-full max-w-full">
+        <!-- LEFT CARD: INTERACTIVE MANUAL DESIGN STUDIO -->
+        <div class="dark-card w-full max-w-full">
+          <div class="dark-card-header">
+            <div class="dark-card-title">
+              <h3>Design Studio</h3>
+              <p>Manual Vector Canvas • Voice &amp; AI Assist • Multi-Unit Prepress</p>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button class="btn btn-outline-dark" style="font-size: 11px; padding: 6px 12px;" onclick="document.getElementById('designFileInput').click()">
+                📁 Upload Image / Logo
+              </button>
+              <button class="btn btn-gold" style="font-size: 11px; padding: 6px 12px;" onclick="clearStudioCanvas()">
+                ✨ New Canvas
+              </button>
+              <input type="file" id="designFileInput" style="display:none;" accept="image/*,.svg,.pdf,.png,.jpg,.jpeg" onchange="handleDesignUpload(this.files[0])">
+            </div>
+          </div>
+
+          <!-- STUDIO WORKBENCH WITH FABRIC.JS -->
+          <div class="studio-workbench">
+            <!-- Left Side Action Tools -->
+            <div class="studio-left-tools">
+              <button class="tool-pill-btn active" id="toolSelect" onclick="setDraftTool('select')" title="Select, Move, Rotate and Resize objects">
+                👆 Select / Move
+              </button>
+              <button class="tool-pill-btn" id="toolPen" onclick="setDraftTool('pen')" title="Freehand drawing pencil">
+                ✏️ Freehand Pen
+              </button>
+              <button class="tool-pill-btn" onclick="addEditableText()" title="Add editable typography">
+                🔤 Add Text
+              </button>
+              <button class="tool-pill-btn" onclick="addShape('rect')" title="Add rectangle or card frame">
+                🔲 Rectangle
+              </button>
+              <button class="tool-pill-btn" onclick="addShape('circle')" title="Add circle or badge">
+                ⚪ Circle
+              </button>
+              <button class="tool-pill-btn" onclick="addShape('triangle')" title="Add triangle shape">
+                🔺 Triangle
+              </button>
+              <button class="tool-pill-btn" onclick="addStraightLine()" title="Add guideline or divider">
+                📏 Straight Line
+              </button>
+              <button class="tool-pill-btn" style="color: var(--cyan);" onclick="startVoiceRecognition()" title="Dictate instructions in English, Hindi, etc.">
+                🎙️ Voice Design
+              </button>
+              <button class="tool-pill-btn" onclick="undoCanvasAction()" title="Undo last edit">
+                ↩️ Undo
+              </button>
+              <button class="tool-pill-btn" onclick="redoCanvasAction()" title="Redo last edit">
+                ↪️ Redo
+              </button>
+            </div>
+
+            <!-- Center Interactive Canvas Viewport -->
+            <div class="studio-canvas-preview">
+              <div class="canvas-bar">
+                <span id="activeToolBadge" style="color:var(--gold); font-weight:700;">Tool: 👆 Select / Move</span>
+                <span id="activeScaleBadge" style="font-size:11px; color:#E2E8F0;">96.0 in × 36.0 in (8.0 ft × 3.0 ft)</span>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-outline-dark" style="padding:2px 8px; font-size:10px;" onclick="centerActiveObject()" title="Center selected item">Center</button>
+                  <button class="btn btn-outline-dark" style="padding:2px 8px; font-size:10px;" onclick="zoomCanvas(1.1)" title="Zoom in">🔍+</button>
+                  <button class="btn btn-outline-dark" style="padding:2px 8px; font-size:10px;" onclick="zoomCanvas(0.9)" title="Zoom out">🔍-</button>
+                  <button class="btn btn-outline-dark" style="padding:2px 8px; font-size:10px; color:#EF4444;" onclick="deleteActiveObject()" title="Delete selected item">🗑️</button>
+                </div>
+              </div>
+
+              <div class="canvas-viewport" id="draftingStageWrap">
+                <canvas id="draftingBoard" width="460" height="230"></canvas>
+              </div>
+
+              <!-- Canvas Dimensions & Unit Bar -->
+              <div style="background:var(--navy-900); padding:8px 12px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border-dark); font-size:11px; flex-wrap:wrap; gap:8px;">
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <span style="color:#94A3B8;">Canvas Size:</span>
+                  <input type="number" id="dimW" value="96" min="1" step="0.5" class="input-field" style="width:55px; padding:3px 6px; font-size:11px;" oninput="updateCanvasDimensions()">
+                  <span>×</span>
+                  <input type="number" id="dimH" value="36" min="1" step="0.5" class="input-field" style="width:55px; padding:3px 6px; font-size:11px;" oninput="updateCanvasDimensions()">
+                  <select id="dimUnit" class="select-field" style="width:72px; padding:3px 6px; font-size:11px;" onchange="updateCanvasDimensions()">
+                    <option value="in" selected>Inches (in)</option>
+                    <option value="ft">Feet (ft)</option>
+                    <option value="mm">Millimetres (mm)</option>
+                    <option value="cm">Centimetres (cm)</option>
+                    <option value="m">Metres (m)</option>
+                    <option value="px">Pixels (px)</option>
+                  </select>
+                </div>
+
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <span style="color:#94A3B8;">Resolution:</span>
+                  <span style="color:var(--cyan); font-weight:700;">300 DPI Prepress</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Side Selected Object & Style Inspector -->
+            <div class="studio-checklist" id="studioInspector">
+              <div style="font-size:11px; font-weight:800; color:var(--gold); text-transform:uppercase; letter-spacing:0.5px; margin-bottom:6px;">
+                Object Inspector
+              </div>
+              <div style="font-size:11.5px; color:#94A3B8; margin-bottom:8px;" id="selectedObjTypeLabel">
+                No object selected. Click any element on canvas.
+              </div>
+
+              <!-- Color Picker -->
+              <div style="margin-bottom:8px;">
+                <label style="font-size:10.5px; color:#E2E8F0; display:block; margin-bottom:4px;">Fill Color:</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input type="color" id="colorPicker" value="#ffd21a" onchange="setDraftColor(this.value)" style="width:34px; height:28px; border:0; background:transparent; cursor:pointer;">
+                  <input type="text" id="colorHexText" value="#FFD21A" class="input-field" style="font-size:11px; padding:4px 8px; flex:1;" onchange="setDraftColor(this.value)">
+                </div>
+              </div>
+
+              <!-- Quick Swatches -->
+              <div style="display:flex; gap:4px; margin-bottom:10px; flex-wrap:wrap;">
+                <button type="button" onclick="setDraftColor('#FFD21A')" style="width:18px; height:18px; border-radius:3px; background:#FFD21A; border:1px solid #fff; cursor:pointer;"></button>
+                <button type="button" onclick="setDraftColor('#00F2FF')" style="width:18px; height:18px; border-radius:3px; background:#00F2FF; border:1px solid #fff; cursor:pointer;"></button>
+                <button type="button" onclick="setDraftColor('#EF4444')" style="width:18px; height:18px; border-radius:3px; background:#EF4444; border:1px solid #fff; cursor:pointer;"></button>
+                <button type="button" onclick="setDraftColor('#10B981')" style="width:18px; height:18px; border-radius:3px; background:#10B981; border:1px solid #fff; cursor:pointer;"></button>
+                <button type="button" onclick="setDraftColor('#FFFFFF')" style="width:18px; height:18px; border-radius:3px; background:#FFFFFF; border:1px solid #ccc; cursor:pointer;"></button>
+                <button type="button" onclick="setDraftColor('#000000')" style="width:18px; height:18px; border-radius:3px; background:#000000; border:1px solid #555; cursor:pointer;"></button>
+              </div>
+
+              <!-- Font & Text controls -->
+              <div id="textControlsWrap" style="display:none; margin-bottom:10px;">
+                <label style="font-size:10.5px; color:#E2E8F0; display:block; margin-bottom:4px;">Font Style:</label>
+                <select id="canvasFontFamily" class="select-field" style="font-size:11px; padding:4px 6px; margin-bottom:6px; width:100%;" onchange="changeActiveFontFamily(this.value)">
+                  <option value="Montserrat">Montserrat (Bold Modern)</option>
+                  <option value="Inter">Inter (Clean Sans)</option>
+                  <option value="Plus Jakarta Sans">Jakarta (SaaS Standard)</option>
+                  <option value="Cinzel">Cinzel (Luxury Serif)</option>
+                  <option value="Oswald">Oswald (Condensed Display)</option>
+                  <option value="Courier New">Monospace (Code / Spec)</option>
+                </select>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10.5px;" onclick="toggleActiveBold()"><b>B</b></button>
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10.5px;" onclick="toggleActiveItalic()"><i>I</i></button>
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10.5px;" onclick="changeActiveFontSize(2)">A+</button>
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10.5px;" onclick="changeActiveFontSize(-2)">A-</button>
+                </div>
+              </div>
+
+              <!-- Layer Arrangement -->
+              <div style="border-top:1px solid var(--border-dark); padding-top:8px; margin-top:8px;">
+                <span style="font-size:10.5px; color:#94A3B8; display:block; margin-bottom:4px;">Layer Ordering:</span>
+                <div style="display:flex; gap:6px;">
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10px;" onclick="bringObjectForward()">Bring Forward</button>
+                  <button class="btn btn-outline-dark" style="flex:1; padding:4px; font-size:10px;" onclick="sendObjectBackward()">Send Back</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Studio Bar -->
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:12px; color:var(--text-light-muted); margin-top:12px; padding-top:10px; border-top:1px solid var(--border-dark);">
+            <div style="display:flex; gap:12px; align-items:center;">
+              <button class="btn btn-outline-dark" style="padding:5px 12px; font-size:11px;" onclick="toggleBoardBackground()">🌗 Toggle Canvas Theme</button>
+              <button class="btn btn-outline-dark" style="padding:5px 12px; font-size:11px; color:#EF4444;" onclick="clearStudioCanvas()">🗑 Clear All</button>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-outline-dark" style="padding:5px 12px; font-size:11px;" onclick="saveProjectToCloud()">☁ Save Project</button>
+              <button class="btn btn-outline-dark" style="padding:5px 12px; font-size:11px;" onclick="openSavedProjectsModal()">📂 My Projects</button>
+              <button class="btn btn-outline-dark" style="padding:5px 12px; font-size:11px;" onclick="duplicateCurrentProject()">📄 Duplicate</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT CARD: PRODUCTION EXPORT HUB & CREDIT MANAGER -->
+        <div class="dark-card w-full max-w-full" id="export-hub">
+          <div class="dark-card-header">
+            <div class="dark-card-title">
+              <h3>Export &amp; File Hub</h3>
+              <p>Genuine Production Downloads • Credit Wallet • Instant Delivery</p>
+            </div>
+            <span class="service-rate-badge" style="background:rgba(255,210,31,0.15); color:var(--gold);">
+              Verified File Engine
+            </span>
+          </div>
+
+          <!-- CREDIT BALANCE BANNER -->
+          <div style="background:rgba(8,20,36,0.9); border:1px solid var(--border-dark); border-radius:var(--radius-md); padding:14px; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:11.5px; color:#94A3B8; text-transform:uppercase; font-weight:700; letter-spacing:0.5px;">Your Available Credits</span>
+              <span id="activePlanPill" style="font-size:10.5px; font-weight:700; color:var(--cyan); background:rgba(0,242,255,0.1); border:1px solid rgba(0,242,255,0.25); padding:2px 8px; border-radius:9999px;">
+                Starter Trial
+              </span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:baseline;">
+              <div>
+                <span id="walletCreditDisplay" style="font-size:28px; font-weight:900; color:var(--gold);">100</span>
+                <span style="font-size:13px; color:#CBD5E1; margin-left:4px;">Production Credits</span>
+              </div>
+              <button class="btn btn-gold" style="font-size:11px; padding:6px 14px;" onclick="openSubscriptionModal()">
+                + Add Credits
+              </button>
+            </div>
+            <small style="display:block; color:#94A3B8; font-size:10.5px; margin-top:6px;">
+              Credits are only deducted upon successful generation of genuine, full-quality files. Free live canvas preview is always free.
+            </small>
+          </div>
+
+          <!-- PROJECT SPECIFICATIONS -->
+          <div style="background:var(--navy-950); border:1px solid var(--border-dark); border-radius:var(--radius-md); padding:12px 14px; margin-bottom:14px;">
+            <div style="font-size:11.5px; font-weight:800; color:#E2E8F0; margin-bottom:8px;">Project Specifications</div>
+            <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; font-size:11.5px;">
+              <div>
+                <span style="color:#94A3B8;">Project Title:</span>
+                <input type="text" id="projectTitleInput" value="My Creative Design" class="input-field" style="font-size:11.5px; padding:4px 8px; margin-top:2px;">
+              </div>
+              <div>
+                <span style="color:#94A3B8;">Canvas Output:</span>
+                <div id="specOutputDim" style="color:#FFFFFF; font-weight:700; padding:6px 0;">96.0 × 36.0 in (8.0 × 3.0 ft)</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SELECT EXPORT FORMAT -->
+          <div style="margin-bottom:14px;">
+            <label style="display:block; font-size:11.5px; color:#E2E8F0; font-weight:700; margin-bottom:8px;">
+              Choose Export Format:
+            </label>
+
+            <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:10px;">
+              <!-- PNG -->
+              <label class="export-format-card" id="formatCardPng" onclick="selectExportFormat('png')">
+                <input type="radio" name="exportFormatRadio" value="png" checked style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <b style="font-size:14px; color:#38BDF8;">PNG Image</b>
+                  <span class="service-rate-badge" style="font-size:10px;">5 Credits</span>
+                </div>
+                <small style="color:#94A3B8; font-size:10.5px; display:block; margin-top:4px;">
+                  High-res raster with optional transparent alpha channel. Best for web &amp; digital.
+                </small>
+              </label>
+
+              <!-- JPG -->
+              <label class="export-format-card" id="formatCardJpg" onclick="selectExportFormat('jpg')">
+                <input type="radio" name="exportFormatRadio" value="jpg" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <b style="font-size:14px; color:#34D399;">JPG Photo</b>
+                  <span class="service-rate-badge" style="font-size:10px;">5 Credits</span>
+                </div>
+                <small style="color:#94A3B8; font-size:10.5px; display:block; margin-top:4px;">
+                  Maximum quality solid background compression. Ideal for photos &amp; banners.
+                </small>
+              </label>
+
+              <!-- PDF -->
+              <label class="export-format-card" id="formatCardPdf" onclick="selectExportFormat('pdf')">
+                <input type="radio" name="exportFormatRadio" value="pdf" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <b style="font-size:14px; color:#F59E0B;">PDF Document</b>
+                  <span class="service-rate-badge" style="font-size:10px;">10 Credits</span>
+                </div>
+                <small style="color:#94A3B8; font-size:10.5px; display:block; margin-top:4px;">
+                  300 DPI multi-unit prepress document. Ready for commercial printshops.
+                </small>
+              </label>
+
+              <!-- SVG -->
+              <label class="export-format-card" id="formatCardSvg" onclick="selectExportFormat('svg')">
+                <input type="radio" name="exportFormatRadio" value="svg" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <b style="font-size:14px; color:#A855F7;">SVG Vector</b>
+                  <span class="service-rate-badge" style="font-size:10px;">15 Credits</span>
+                </div>
+                <small style="color:#94A3B8; font-size:10.5px; display:block; margin-top:4px;">
+                  Infinite scalable vector XML with shapes, text &amp; curves. Best for CNC/laser/plotter.
+                </small>
+              </label>
+            </div>
+
+            <!-- Honest CDR Notice -->
+            <div style="margin-top:8px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); border-radius:6px; padding:8px 10px; font-size:11px; color:#94A3B8;">
+              <span style="color:var(--gold); font-weight:700;">📌 CorelDRAW (.CDR) Direct Exporter:</span>
+              Marked as <i>Coming Soon</i>. We never simulate fake .CDR files by renaming. You can download <b>.SVG</b> or <b>.PDF</b> and open them directly in CorelDRAW or Illustrator with 100% editable vector nodes!
+            </div>
+          </div>
+
+          <!-- PRIMARY DOWNLOAD BUTTON -->
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <button class="btn btn-gold" id="btnExecuteDownload" style="width:100%; border-radius:var(--radius-sm); font-size:14px; padding:13px; font-weight:800;" onclick="executeRealFileDownload()">
+              ⬇️ Download Genuine File (<span id="downloadCreditCostText">5 Credits</span>) →
+            </button>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-outline-dark" style="flex:1; font-size:11px; justify-content:center;" onclick="previewDesignModal()">
+                👁️ Full-Screen Preview
+              </button>
+              <button class="btn btn-outline-dark" style="flex:1; font-size:11px; justify-content:center;" onclick="openSubscriptionModal()">
+                💎 Subscription Plans
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 🏭 MANUFACTURING & ADVERTISING SIGNAGE ORDERS SECTION -->
+    <section id="orders" class="services-section w-full max-w-full px-3 sm:px-6 py-10" style="background: radial-gradient(circle at 50% 0%, rgba(255, 210, 31, 0.04) 0%, transparent 60%);">
+      <div class="max-w-6xl mx-auto">
+        <!-- Section Header -->
+        <div class="text-center mb-8">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/10 border border-amber-400/30 text-gold text-xs font-bold uppercase tracking-wider mb-2">
+            <span>🏭</span> Architectural Signage &amp; Advertising Division
+          </div>
+          <h2 class="text-2xl sm:text-3xl font-black text-white tracking-tight">Manufacturing &amp; Signage Orders</h2>
+          <p class="text-xs sm:text-sm text-gray-400 max-w-2xl mx-auto mt-1">
+            Transform your digital designs into physical architectural signage, 3D channel letters, and LED store displays. Guaranteed production rates, transparent 50% advance, and direct workshop fulfillment (+91 9211880426).
+          </p>
+          <div class="mt-2 text-xs font-semibold text-amber-300">
+            🏛️ Advertising and signboard business experience dating back to 1980.
+          </div>
+        </div>
+
+        <!-- 7 VERIFIED PRODUCTS SELECTION GRID -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 mb-6">
+          <!-- 1. Complete Sign Board -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('complete_sign_board', 'Complete Sign Board', 800, 'sqft', this)">
+            <div class="text-3xl mb-1">▣</div>
+            <div class="text-xs font-bold text-white mb-1">Complete Sign</div>
+            <div class="text-xxs text-gold font-mono font-bold">₹800/sq.ft</div>
+          </div>
+
+          <!-- 2. Fabric UV-Print Sign -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('fabric_uv_sign', 'Fabric UV-Print Sign', 600, 'sqft', this)">
+            <div class="text-3xl mb-1">💡</div>
+            <div class="text-xs font-bold text-white mb-1">Fabric UV Sign</div>
+            <div class="text-xxs text-purple-400 font-mono font-bold">₹600/sq.ft</div>
+          </div>
+
+          <!-- 3. Acrylic Letters with LED -->
+          <div class="mfg-product-card active p-3 rounded-xl border-2 border-gold bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('3d_acrylic_led', 'Acrylic Letters with LED', 120, 'inch', this)">
+            <div class="text-3xl mb-1">🅰️</div>
+            <div class="text-xs font-bold text-white mb-1">Acrylic LED</div>
+            <div class="text-xxs text-gold font-mono font-bold">₹120/inch*</div>
+          </div>
+
+          <!-- 4. Steel Letters without Light -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('ss_letters_logo', 'Steel Letters without Light', 100, 'inch', this)">
+            <div class="text-3xl mb-1">🛡️</div>
+            <div class="text-xs font-bold text-white mb-1">Steel Letters</div>
+            <div class="text-xxs text-cyan font-mono font-bold">₹100/inch</div>
+          </div>
+
+          <!-- 5. Custom Logo or Nameplate -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('nameplate', 'Custom Logo or Nameplate', 20, 'sqin', this)">
+            <div class="text-3xl mb-1">🏷️</div>
+            <div class="text-xs font-bold text-white mb-1">Logo / Nameplate</div>
+            <div class="text-xxs text-amber-400 font-mono font-bold">₹20/sq.inch</div>
+          </div>
+
+          <!-- 6. Sandwich Board -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('sandwich_board', 'Sandwich Board', 500, 'sqft', this)">
+            <div class="text-3xl mb-1">🥪</div>
+            <div class="text-xs font-bold text-white mb-1">Sandwich Board</div>
+            <div class="text-xxs text-rose-400 font-mono font-bold">₹500/sq.ft</div>
+          </div>
+
+          <!-- 7. Clip-on Board -->
+          <div class="mfg-product-card p-3 rounded-xl border border-slate-800 bg-navy-900/90 hover:border-gold transition cursor-pointer flex flex-col justify-between text-center" onclick="selectMfgProduct('clip_on_board', 'Clip-on Board', 599, 'sqft', this)">
+            <div class="text-3xl mb-1">📋</div>
+            <div class="text-xs font-bold text-white mb-1">Clip-on Board</div>
+            <div class="text-xxs text-emerald-400 font-mono font-bold">₹599/sq.ft</div>
+          </div>
+        </div>
+        <div class="text-xxs text-slate-400 mb-4 px-1">
+          * Acrylic letters: ₹80–₹400/inch spec range (Base: ₹120/inch). For large letter heights exceeding 18 inches, standard large-format ₹150/inch rule applies automatically.
+        </div>
+
+        <!-- ORDER CONFIGURATION & LIVE QUOTE SPLIT -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <!-- LEFT 7 COLS: SPECIFICATIONS & FILE ATTACHMENT -->
+          <div class="lg:col-span-7 bg-navy-900/95 border border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
+                <div class="flex items-center gap-3">
+                  <span id="mfgActiveProductIcon" class="text-2xl">🅰️</span>
+                  <div>
+                    <h3 id="mfgActiveProductTitle" class="text-sm sm:text-base font-bold text-white">3D Acrylic Letter with LED</h3>
+                    <span id="mfgActiveProductRate" class="text-xs text-gold font-mono font-bold">₹100/inch</span>
+                  </div>
+                </div>
+                <span class="text-xxs px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono">
+                  Workshop Direct
+                </span>
+              </div>
+
+              <!-- DIMENSIONS & SPEC INPUTS -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">Width</label>
+                  <input type="number" id="mfgWidth" value="8" min="0.5" step="0.5" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+                </div>
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">Height</label>
+                  <input type="number" id="mfgHeight" value="3" min="0.5" step="0.5" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+                </div>
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">Dimension Unit</label>
+                  <select id="mfgUnit" class="select-field text-xs py-1.5 px-2.5 w-full" onchange="recalcMfgOrderQuote()">
+                    <option value="ft" selected>Feet (ft)</option>
+                    <option value="in">Inches (in)</option>
+                    <option value="mm">Millimetres (mm)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">Quantity</label>
+                  <input type="number" id="mfgQty" value="1" min="1" step="1" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+                </div>
+              </div>
+
+              <!-- LETTERS TEXT INPUT (for inch-based channel letters) -->
+              <div id="mfgLettersInputWrap" class="mb-4">
+                <label class="block text-xxs font-medium text-gray-400 mb-1">Signage Lettering Text (Determines letter count &amp; inch height)</label>
+                <input type="text" id="mfgSignageText" value="DESIGNHUB GLOBAL" placeholder="e.g. YOUR BRAND NAME" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+              </div>
+
+              <!-- DESIGN FILE ATTACHMENT STRIP -->
+              <div class="p-3 rounded-lg bg-navy-950 border border-slate-800 mb-4">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span id="mfgFileStatusIcon">📎</span>
+                    <span id="mfgFileStatusName" class="text-gray-300">No file attached yet (Click upload or studio)</span>
+                  </span>
+                  <button type="button" id="mfgFileRemoveBtn" class="text-xxs text-red-400 hover:text-red-300 hidden" onclick="clearMfgAttachedFile()">
+                    ✕ Remove
+                  </button>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" class="btn btn-outline-dark text-xxs py-1 px-2.5 rounded-md" onclick="useStudioDesignForOrder()">
+                    🎨 Attach Current Canvas
+                  </button>
+                  <button type="button" class="btn btn-outline-dark text-xxs py-1 px-2.5 rounded-md" onclick="useAiDesignForOrder()">
+                    🤖 Attach AI Design
+                  </button>
+                  <button type="button" class="btn btn-outline-dark text-xxs py-1 px-2.5 rounded-md" onclick="document.getElementById('mfgOrderFileInput').click()">
+                    📁 Upload Custom File
+                  </button>
+                  <input type="file" id="mfgOrderFileInput" style="display:none;" accept="image/*,.cdr,.ai,.pdf,.svg,.eps" onchange="handleMfgOrderFileUpload(this)">
+                </div>
+              </div>
+
+              <!-- CUSTOMER DETAILS -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-2">
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">Your Name / Business Name *</label>
+                  <input type="text" id="mfgCustomerName" placeholder="e.g. Adil Khan / Prime Retail" class="input-field text-xs py-1.5 px-2.5 w-full">
+                </div>
+                <div>
+                  <label class="block text-xxs font-medium text-gray-400 mb-1">WhatsApp / Phone Number *</label>
+                  <input type="tel" id="mfgContactPhone" placeholder="e.g. 9211880426" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xxs font-medium text-gray-400 mb-1">Delivery City, Address or Special Instructions</label>
+                <input type="text" id="mfgOrderNotes" placeholder="e.g. Ground floor installation in New Delhi, warm white LED" class="input-field text-xs py-1.5 px-2.5 w-full" oninput="recalcMfgOrderQuote()">
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT 5 COLS: TRANSPARENT LIVE QUOTATION & ADVANCE SUMMARY -->
+          <div class="lg:col-span-5 bg-navy-950 border border-amber-400/30 rounded-xl p-5 flex flex-col justify-between shadow-lg shadow-amber-400/5">
+            <div>
+              <div class="flex justify-between items-center pb-3 mb-3 border-b border-slate-800">
+                <h4 class="text-sm font-bold text-white">Quotation Breakdown</h4>
+                <span class="text-xxs px-2 py-0.5 rounded-full bg-gold/10 text-gold border border-gold/30 font-bold">
+                  Official Rate Card
+                </span>
+              </div>
+
+              <!-- LINE ITEMS -->
+              <div class="space-y-2 text-xs mb-4">
+                <div class="flex justify-between text-gray-400">
+                  <span>Base Fabrication:</span>
+                  <span id="mfgSummaryBase" class="text-white font-mono font-bold">₹0</span>
+                </div>
+                <div class="flex justify-between text-gray-400">
+                  <span>GST (18% Statutory):</span>
+                  <span id="mfgSummaryGst" class="text-white font-mono">₹0</span>
+                </div>
+                <div class="flex justify-between text-gray-400">
+                  <span>Insured Crate Delivery:</span>
+                  <span id="mfgSummaryShipping" class="text-white font-mono">₹450</span>
+                </div>
+                <div class="pt-2 border-t border-slate-800 flex justify-between items-baseline">
+                  <span class="text-xs font-bold text-white">Grand Total Value:</span>
+                  <span id="mfgSummaryTotal" class="text-base font-black text-cyan font-mono">₹0</span>
+                </div>
+              </div>
+
+              <!-- 50% ADVANCE BANNER -->
+              <div class="p-3 rounded-lg bg-amber-400/10 border border-amber-400/30 mb-4">
+                <div class="flex justify-between items-center">
+                  <div>
+                    <span class="text-xxs uppercase tracking-wider text-amber-300 font-bold block">50% Advance Required to Start</span>
+                    <span class="text-xxs text-gray-300">Remaining 50% upon quality dispatch</span>
+                  </div>
+                  <span id="mfgSummaryAdvance" class="text-lg font-black text-gold font-mono">₹0</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- ACTION BUTTONS -->
+            <div class="space-y-2 pt-2">
+              <button type="button" class="btn btn-gold w-full justify-center py-2.5 text-xs font-bold rounded-lg shadow-md" onclick="executePay50AdvanceOrder()">
+                ⚡ Pay 50% Advance &amp; Confirm Order →
+              </button>
+              <div class="grid grid-cols-2 gap-2">
+                <a id="btnMfgWhatsAppOrder" href="https://wa.me/919211880426" target="_blank" rel="noopener" class="btn btn-green text-center justify-center py-2 text-xxs font-bold rounded-lg">
+                  💬 WhatsApp Quote
+                </a>
+                <button type="button" class="btn btn-outline-dark justify-center py-2 text-xxs rounded-lg" onclick="openQuotePdf()">
+                  📄 Download PDF Quote
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+

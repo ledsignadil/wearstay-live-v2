@@ -1,0 +1,368 @@
+    <!-- COMPACT FEATURE STRIP SECTION -->
+    <section class="feature-strip-section w-full max-w-full px-3 sm:px-6">
+      <div class="feature-strip-container w-full max-w-full">
+        <!-- 1. FILE CONVERTER -->
+        <div class="feature-item" onclick="openModal('converterModal')">
+          <div class="feature-icon-badge">📁</div>
+          <div class="feature-text">
+            <b>File Converter</b>
+            <span>PNG, JPG, PDF &amp; SVG</span>
+          </div>
+        </div>
+
+        <!-- 2. MULTI-UNIT ENGINE -->
+        <div class="feature-item" onclick="scrollToStudio()">
+          <div class="feature-icon-badge">📏</div>
+          <div class="feature-text">
+            <b>Multi-Unit Canvas</b>
+            <span>mm, cm, m, in, ft, px</span>
+          </div>
+        </div>
+
+        <!-- 3. AI VOICE ASSISTANT -->
+        <div class="feature-item" onclick="startVoiceRecognition()">
+          <div class="feature-icon-badge">🎙️</div>
+          <div class="feature-text">
+            <b>Voice-to-Design</b>
+            <span>English, Hindi &amp; more</span>
+          </div>
+        </div>
+
+        <!-- 4. REAL EXPORTS -->
+        <div class="feature-item" onclick="scrollToStudio()">
+          <div class="feature-icon-badge">⚡</div>
+          <div class="feature-text">
+            <b>300 DPI Prepress</b>
+            <span>Direct vector &amp; raster</span>
+          </div>
+        </div>
+
+        <!-- 5. CREDIT WALLET -->
+        <div class="feature-item" onclick="openSubscriptionModal()">
+          <div class="feature-icon-badge">💎</div>
+          <div class="feature-text">
+            <b>Credit Wallet</b>
+            <span>Starter from ₹99 / $1.49</span>
+          </div>
+        </div>
+
+        <!-- 6. OWNER SUPPORT -->
+        <div class="feature-item" onclick="openModal('contactModal')">
+          <div class="feature-icon-badge">🎧</div>
+          <div class="feature-text">
+            <b>Creator Support</b>
+            <span>ledsignadil@gmail.com</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLANS & PRICING SECTION -->
+    <section id="pricing" class="services-section w-full max-w-full px-3 sm:px-6" style="background:var(--navy-950);">
+      <div class="section-head w-full max-w-full">
+        <div>
+          <h2>Transparent Plans &amp; Credit Wallet</h2>
+          <p>Choose the plan that fits your project. Free canvas preview is always free — credits are used only for full-quality exports.</p>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-gold" onclick="openSubscriptionModal()" style="font-size:11px;">
+            ⚡ Razorpay Checkout
+          </button>
+          <button class="btn btn-outline-dark" onclick="openModal('upiModal')" style="font-size:11px;">
+            📱 Pay with UPI
+          </button>
+        </div>
+      </div>
+
+      <!-- PRICING CARDS GRID -->
+      <div class="services-grid-6 w-full max-w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5" id="pricingCardsGrid">
+        <!-- 1. STARTER PLAN -->
+        <div class="service-box w-full" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between;">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <h3 style="font-size:20px; font-weight:900; color:#FFFFFF; margin:0;">Starter</h3>
+              <span class="service-rate-badge" style="font-size:10.5px;">7-Day Pass</span>
+            </div>
+            <p style="font-size:12px; color:#94A3B8; margin-bottom:14px;">Quick access for urgent one-off creative projects</p>
+            <div style="display:flex; align-items:baseline; margin-bottom:16px;">
+              <span style="font-size:32px; font-weight:900; color:var(--gold);">₹99</span>
+              <span style="font-size:14px; color:#94A3B8; margin-left:6px;">/ 7 days (~$1.49)</span>
+            </div>
+            <div style="background:rgba(255,210,31,0.08); border:1px solid rgba(255,210,31,0.25); border-radius:8px; padding:10px; margin-bottom:16px;">
+              <b style="font-size:13px; color:var(--gold);">💎 100 Production Credits</b>
+              <small style="display:block; color:#CBD5E1; font-size:11px; margin-top:2px;">= Up to 20 PNG/JPGs or 10 PDFs or 6 Vector SVGs</small>
+            </div>
+            <ul style="list-style:none; padding:0; margin:0 0 20px 0; font-size:12px; color:#CBD5E1; display:flex; flex-direction:column; gap:8px;">
+              <li>✓ Full Manual Design Studio Access</li>
+              <li>✓ Voice-to-Design &amp; AI Assistant</li>
+              <li>✓ High-Resolution PNG &amp; JPG (5 cr)</li>
+              <li>✓ Vector PDF &amp; SVG Exports (10–15 cr)</li>
+              <li>✓ Save &amp; Reopen 5 Projects</li>
+            </ul>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:10px; font-weight:800;" onclick="initiatePlanPurchase('starter', 99)">
+              ⚡ Choose Starter (₹99) →
+            </button>
+            <a href="https://rzp.io/rzp/Tj1gzE0W" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:7px; font-size:11px; opacity:0.85;" onclick="return handleDirectPlanLinkClick(event, 'starter', 'https://rzp.io/rzp/Tj1gzE0W')">
+              🔗 Direct Razorpay Link (₹99) ↗
+            </a>
+          </div>
+        </div>
+
+        <!-- 2. STANDARD PLAN (POPULAR) -->
+        <div class="service-box w-full" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between; border-color:var(--gold); box-shadow:0 0 24px rgba(255,210,31,0.15); position:relative;">
+          <div style="position:absolute; top:-12px; right:20px; background:var(--gold); color:#000; font-weight:800; font-size:10px; padding:2px 10px; border-radius:9999px; text-transform:uppercase; letter-spacing:0.5px;">
+            Most Popular
+          </div>
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <h3 style="font-size:20px; font-weight:900; color:#FFFFFF; margin:0;">Standard</h3>
+              <span class="service-rate-badge" style="background:rgba(0,242,255,0.15); color:var(--cyan); font-size:10.5px;">Monthly</span>
+            </div>
+            <p style="font-size:12px; color:#94A3B8; margin-bottom:14px;">The sweet spot for creators, small businesses &amp; designers</p>
+            <div style="display:flex; align-items:baseline; margin-bottom:16px;">
+              <span style="font-size:32px; font-weight:900; color:var(--gold);">₹299</span>
+              <span style="font-size:14px; color:#94A3B8; margin-left:6px;">/ month (~$3.99)</span>
+            </div>
+            <div style="background:rgba(0,242,255,0.08); border:1px solid rgba(0,242,255,0.25); border-radius:8px; padding:10px; margin-bottom:16px;">
+              <b style="font-size:13px; color:var(--cyan);">💎 400 Production Credits</b>
+              <small style="display:block; color:#CBD5E1; font-size:11px; margin-top:2px;">= Up to 80 PNG/JPGs or 40 PDFs or 26 Vector SVGs</small>
+            </div>
+            <ul style="list-style:none; padding:0; margin:0 0 20px 0; font-size:12px; color:#CBD5E1; display:flex; flex-direction:column; gap:8px;">
+              <li>✓ Everything in Starter</li>
+              <li>✓ Unlimited Saved Cloud Projects</li>
+              <li>✓ Priority AI Design Assistant Speed</li>
+              <li>✓ Universal File Converter Access</li>
+              <li>✓ Commercial Usage Rights</li>
+              <li>✓ 30-Day Monthly Validity</li>
+            </ul>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button class="btn btn-gold" style="width:100%; justify-content:center; padding:10px; font-weight:800;" onclick="initiatePlanPurchase('standard', 299)">
+              ⚡ Choose Standard (₹299) →
+            </button>
+            <a href="https://rzp.io/rzp/Gxt5x3B" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:7px; font-size:11px; opacity:0.85;" onclick="return handleDirectPlanLinkClick(event, 'standard', 'https://rzp.io/rzp/Gxt5x3B')">
+              🔗 Direct Razorpay Link (₹299) ↗
+            </a>
+          </div>
+        </div>
+
+        <!-- 3. PRO PLAN -->
+        <div class="service-box w-full" style="padding:22px; display:flex; flex-direction:column; justify-content:space-between;">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <h3 style="font-size:20px; font-weight:900; color:#FFFFFF; margin:0;">Pro</h3>
+              <span class="service-rate-badge" style="font-size:10.5px;">Power Studio</span>
+            </div>
+            <p style="font-size:12px; color:#94A3B8; margin-bottom:14px;">High-volume powerhouse for agencies, studios &amp; printshops</p>
+            <div style="display:flex; align-items:baseline; margin-bottom:16px;">
+              <span style="font-size:32px; font-weight:900; color:var(--gold);">₹599</span>
+              <span style="font-size:14px; color:#94A3B8; margin-left:6px;">/ month (~$7.99)</span>
+            </div>
+            <div style="background:rgba(168,85,247,0.08); border:1px solid rgba(168,85,247,0.25); border-radius:8px; padding:10px; margin-bottom:16px;">
+              <b style="font-size:13px; color:#C084FC;">💎 1,000 Production Credits</b>
+              <small style="display:block; color:#CBD5E1; font-size:11px; margin-top:2px;">= Up to 200 PNG/JPGs or 100 PDFs or 66 Vector SVGs</small>
+            </div>
+            <ul style="list-style:none; padding:0; margin:0 0 20px 0; font-size:12px; color:#CBD5E1; display:flex; flex-direction:column; gap:8px;">
+              <li>✓ Everything in Standard</li>
+              <li>✓ 1,000 High-Volume Production Credits</li>
+              <li>✓ Multi-turn AI Assistant Revisions</li>
+              <li>✓ Prepress 300 DPI Export Automation</li>
+              <li>✓ Direct WhatsApp &amp; Email Support</li>
+              <li>✓ Unused Credits Rollover on Renewal</li>
+            </ul>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:10px; font-weight:800;" onclick="initiatePlanPurchase('pro', 599)">
+              ⚡ Choose Pro (₹599) →
+            </button>
+            <a href="https://rzp.io/rzp/40VNFnfR" target="_blank" rel="noopener noreferrer" class="btn btn-outline-dark" style="width:100%; justify-content:center; padding:7px; font-size:11px; opacity:0.85;" onclick="return handleDirectPlanLinkClick(event, 'pro', 'https://rzp.io/rzp/40VNFnfR')">
+              🔗 Direct Razorpay Link (₹599) ↗
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- EXPORT COST TABLE DISCLOSURE -->
+      <div style="margin-top:20px; background:rgba(8,20,36,0.8); border:1px solid var(--border-dark); border-radius:10px; padding:16px 20px; font-size:12px; color:#CBD5E1;">
+        <b style="color:#FFFFFF; font-size:13px; display:block; margin-bottom:6px;">📋 Honest Export Rates &amp; Credit Deductions:</b>
+        <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:8px;">
+          <span>• <b>PNG (High-Res):</b> 5 credits</span>
+          <span>• <b>JPG (Photo):</b> 5 credits</span>
+          <span>• <b>PDF (Prepress Vector):</b> 10 credits</span>
+          <span>• <b>SVG (Infinite Vector):</b> 15 credits</span>
+          <span>• <b>New User Signup Bonus:</b> 10 Free Trial Credits</span>
+        </div>
+        <p style="color:#94A3B8; font-size:11px; margin-top:8px; margin-bottom:0;">
+          All payments and credit deductions are processed through secure server verification with duplicate-event protection and atomic ledger logging.
+        </p>
+      </div>
+    </section>
+
+    <!-- CUSTOMER REVIEWS & TRANSPARENT FEEDBACK SECTION -->
+    <section id="reviews" class="reviews-section w-full max-w-full px-3 sm:px-6">
+      <div class="reviews-container w-full max-w-full">
+        <!-- Section Head -->
+        <div class="reviews-head">
+          <div class="reviews-head-left">
+            <span class="reviews-eyebrow">TRANSPARENT FEEDBACK &amp; CREATIVE INTEGRITY</span>
+            <h2 class="reviews-title">Trusted by Customers &amp; Creative Professionals</h2>
+            <p class="reviews-subtitle">
+              Explore genuine customer feedback and transparent project experiences. We uphold strict moderation to ensure verified and authentic creative reviews.
+            </p>
+          </div>
+          <div class="reviews-head-actions">
+            <button class="btn btn-gold" onclick="openModal('writeReviewModal')">
+              ✍️ Write a Review
+            </button>
+            <button class="btn btn-outline-dark" onclick="openModal('allReviewsModal')">
+              📖 Verification Policy
+            </button>
+          </div>
+        </div>
+
+        <!-- Trust & Verification Banner -->
+        <div class="reviews-verification-banner">
+          <div class="rev-v-item">
+            <span class="rev-v-icon">🛡️</span>
+            <div>
+              <b>Zero Fake Reviews Policy</b>
+              <p>We never publish fabricated testimonials or bought ratings. Reviews are tagged as Verified Client only upon confirmed project delivery.</p>
+            </div>
+          </div>
+          <div class="rev-v-item">
+            <span class="rev-v-icon">🔍</span>
+            <div>
+              <b>Moderation &amp; Spam Filter</b>
+              <p>Community submissions undergo quality checks before public publication to preserve accuracy and authenticity.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Review Cards Grid -->
+        <div class="reviews-grid" id="reviewsGridContainer">
+          <div class="reviews-empty-state">
+            <div style="font-size:32px; margin-bottom:4px;">🌟</div>
+            <h3>Be Among Our First Reviewers</h3>
+            <p>
+              We recently launched the next-generation DESIGNHUB GLOBAL AI Design &amp; Vector Studio platform. In accordance with our strict verification policy, we never publish simulated testimonials or bought ratings.
+            </p>
+            <p style="color:#94A3B8; font-size:12.5px; margin-top:-6px;">
+              Have you created a logo, generated an AI design, or exported high-resolution vectors? Share your experience with creators and studios worldwide.
+            </p>
+            <div class="empty-state-actions">
+              <button class="btn btn-gold" onclick="openModal('writeReviewModal')">
+                ✍️ Submit the First Review
+              </button>
+              <button class="btn btn-outline-dark" onclick="openModal('allReviewsModal')">
+                📋 View Moderation Standards
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Honest Callout for First Reviewers -->
+        <div class="reviews-first-invite">
+          <div>
+            <h4 style="color:#FFFFFF; font-size:15px; margin-bottom:4px;">Have you created a design on DESIGNHUB GLOBAL?</h4>
+            <p style="color:#94A3B8; font-size:12px; margin:0;">
+              Share your genuine feedback! Your review helps creators, designers, and business owners make informed decisions.
+            </p>
+          </div>
+          <button class="btn btn-gold" style="font-size:12px; padding:9px 18px; white-space:nowrap;" onclick="openModal('writeReviewModal')">
+            Submit Your Review →
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER -->
+  <footer id="contact" class="w-full max-w-full px-3 sm:px-6">
+    <div class="footer-container w-full max-w-full">
+      <div class="footer-top">
+        <a href="#home" class="brand-wrap">
+          <div class="brand-logo-mark" style="width:36px; height:36px; font-size:18px;">D</div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <span class="brand-name" style="font-size:17px;">DESIGNHUB</span>
+              <span class="badge-global-ai">GLOBAL</span>
+            </div>
+            <small class="brand-tagline">CREATE. EDIT. DESIGN. CONVERT. DOWNLOAD.</small>
+          </div>
+        </a>
+
+        <div class="footer-nav">
+          <a href="#home">Home</a>
+          <a href="#ai-studio-section">AI Studio</a>
+          <a href="#studio">Design Tools</a>
+          <a href="#pricing">Plans &amp; Pricing</a>
+          <a href="https://wa.me/919211880426" target="_blank" rel="noopener" style="color:#25D366; font-weight:700;">💬 WhatsApp</a>
+          <a href="javascript:void(0)" onclick="openAdminModal()" id="footerAdminLink" style="color:var(--gold); display:none;">⚙️ Admin</a>
+          <a href="javascript:void(0)" onclick="openModal('contactModal')">Contact &amp; Support</a>
+        </div>
+
+        <div class="social-links">
+          <a href="mailto:ledsignadil@gmail.com" class="social-btn" aria-label="Email Support" title="Email ledsignadil@gmail.com">✉️</a>
+          <a href="https://wa.me/919211880426" target="_blank" rel="noopener" class="social-btn" aria-label="WhatsApp Support" title="WhatsApp +91 9211880426" style="background:#25D366; color:#000;">💬</a>
+          <a href="https://www.wearstay.com" target="_blank" rel="noopener" class="social-btn" aria-label="Website" title="wearstay.com">🌐</a>
+          <a href="javascript:void(0)" onclick="openSubscriptionModal()" class="social-btn" aria-label="Credit Wallet" title="Add Credits">💎</a>
+        </div>
+      </div>
+
+      <div class="footer-middle">
+        <div style="width:100%; margin-bottom:12px; color:#FDE68A; font-size:12.5px;">
+          🏛️ <b>Business Heritage:</b> Advertising and signboard business experience dating back to 1980.
+        </div>
+        <div style="display:flex; gap:20px; flex-wrap:wrap;">
+          <div class="footer-contact-item">
+            <span>✉️ Owner / Admin Email:</span> <a href="mailto:ledsignadil@gmail.com" style="color:#FFFFFF; text-decoration:none;">ledsignadil@gmail.com</a>
+          </div>
+          <div class="footer-contact-item">
+            <span>💬 WhatsApp Orders:</span> <a href="https://wa.me/919211880426" target="_blank" rel="noopener" style="color:#25D366; font-weight:bold; text-decoration:none;">+91 9211880426</a>
+          </div>
+          <div class="footer-contact-item">
+            <span>📞 Direct Call Helpline:</span> <a href="tel:+919354944438" style="color:#38BDF8; font-weight:bold; text-decoration:none;">+91 9354944438</a>
+          </div>
+          <div class="footer-contact-item">
+            <span>💳 Official UPI Merchant ID:</span> <span style="color:var(--gold); font-weight:700;">ledsignadil@oksbi</span>
+          </div>
+          <div class="footer-contact-item">
+            <span>🌐 Official Website Domain:</span> <span style="color:#38BDF8;">https://www.wearstay.com</span>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 14px;" onclick="openModal('policyModal')">
+            📜 Privacy &amp; Terms
+          </button>
+          <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 14px;" onclick="openModal('refundModal')">
+            💳 Cancellation &amp; Refunds
+          </button>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <div>
+          © 2025–2026 DESIGNHUB GLOBAL. All rights reserved. <b>https://www.wearstay.com</b> — A New Global Standard for Simple Design &amp; File Work.
+        </div>
+        <div style="display:flex; gap:16px; flex-wrap:wrap;">
+          <a href="javascript:void(0)" onclick="openModal('policyModal')" style="color:#94A3B8; text-decoration:none;">Privacy Policy</a>
+          <a href="javascript:void(0)" onclick="openModal('termsModal')" style="color:#94A3B8; text-decoration:none;">Terms of Service</a>
+          <a href="javascript:void(0)" onclick="openModal('refundModal')" style="color:#94A3B8; text-decoration:none;">Refund Policy</a>
+          <a href="javascript:void(0)" onclick="openModal('aiLimitsModal')" style="color:#94A3B8; text-decoration:none;">AI &amp; Export Formats</a>
+          <a href="#studio" style="color:var(--gold); text-decoration:none;">🎨 Design Studio</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- PROMINENT FLOATING WHATSAPP BUTTON (GLOBAL INTEGRATION) -->
+  <a href="https://wa.me/919211880426" target="_blank" rel="noopener" class="floating-whatsapp-btn" style="position:fixed; bottom:24px; right:24px; z-index:9999; display:flex; align-items:center; gap:8px; background:#25D366; color:#000000; font-weight:900; font-size:13px; padding:12px 18px; border-radius:9999px; box-shadow:0 8px 24px rgba(37,211,102,0.45); text-decoration:none; transition:transform 0.2s, box-shadow 0.2s;" title="Chat with us on WhatsApp (+91 9211880426)">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+      <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2zm0 18.06c-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.13 8.13 0 01-1.25-4.29c0-4.51 3.67-8.17 8.18-8.17 2.19 0 4.24.85 5.79 2.4 1.55 1.55 2.4 3.61 2.4 5.8 0 4.51-3.67 8.12-8.19 8.12zm4.49-6.11c-.25-.12-1.47-.72-1.7-.81-.23-.08-.39-.12-.56.12-.17.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-2-1.23-.74-.66-1.24-1.47-1.39-1.72-.14-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.14.17-.25.25-.41.08-.17.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.4-.42-.56-.43h-.48c-.17 0-.44.06-.66.31-.23.25-.87.85-.87 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.24 3.74.59.26 1.05.41 1.41.53.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.15-1.18-.06-.11-.22-.17-.47-.29z"/>
+    </svg>
+    <span>WhatsApp Orders</span>
+  </a>
+</main>
+

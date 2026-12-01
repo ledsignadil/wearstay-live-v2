@@ -1,0 +1,348 @@
+WEARSTAY.COM — COMPLETE GOOGLE AI STUDIO PROJECT FILE
+SINGLE UPLOAD FILE — Complete requirements and implementation instructions
+
+WEARSTAY.COM — PROJECT & BUSINESS REQUIREMENTS
+UPLOAD FILE 1 OF 2 — Core project specification
+Source: user's supplied master DOCX. Text is organized for easy Google AI Studio upload.
+
+WEARSTAY.COM
+COMPLETE PROJECT & BUSINESS MASTER FILE
+Global AI Design Studio + Advertising & Signboard Manufacturing
+Create. Edit. Design. Convert. Download.
+IMPORTANT: Preserve the existing live website, source code, database, keys, domains and integrations. Audit first; change only after backup and approval.
+1. Executive Summary — What WearStay Must Become
+WearStay.com is intended to become a global website with two clearly separated business divisions:
+GLOBAL AI DESIGN STUDIO: Anyone, from any country, can describe a design in any language, speak a request, upload a reference image or sketch, generate a design preview, edit it using touch controls, save projects and purchase a subscription for paid generation and final exports.
+ADVERTISING SERVICES: A real advertising and signboard manufacturing business with experience dating back to 1980. Customers can view products/services, send artwork and dimensions, request a quotation and proceed to an order after terms and advance payment are confirmed.
+The AI Design Studio is the primary digital product and subscription business. Physical advertising/signage orders are a separate revenue stream. Do not make the website dependent on physical orders for AI subscription income.
+The public-facing site must be global, mobile-first, easy for non-technical customers, English-default with language switching, and usable internationally. Do not make it Hindi-only or Delhi-only.
+2. Brand, Homepage and Navigation
+Homepage structure
+Top header: WearStay logo/brand, language selector, pricing/plans, help/contact, and account/login.
+Large hero section for AI Design Studio. Suggested headline: “A Global AI Design Studio”. Suggested supporting line: “Create almost any design, in your language — with text, voice, uploads and touch editing.”
+Prominent primary action: “Start Designing”. Google Login should appear as part of the start/sign-in flow, not dominate the homepage before the service is explained.
+Show example categories: architecture/floor plans, house exteriors/interiors, 2D/3D concepts, banners, posters, logos, social media creatives, typography, product visuals and signage concepts.
+Separate Advertising Services section with a clear “Since 1980” heritage statement, product examples, enquiry and quotation action.
+Footer: about, contact, pricing, terms, privacy, refund/cancellation, file retention, support and business details.
+Use “A Global AI Design Studio” rather than an unverified “World’s First” claim. If the owner wants a promotional phrase such as “World 1st”, it must not be presented as a proven factual claim without evidence.
+Two main navigation destinations
+AI Design Studio
+Advertising Services
+Do not add unrelated clothing-store, Shopify, old ecommerce or unrelated legacy branding. Audit existing pages and remove obsolete identity only after confirming they are not needed.
+3. Division A — Global AI Design Studio
+Customer input methods
+Text prompt: customer types what they want, in their own language.
+Voice input: customer speaks; speech is transcribed and used as the design brief. Show the transcript so the customer can correct it.
+Upload: accept reference photos, sketches, logos and supported artwork files. Validate file type and size; scan and store safely.
+Touch editing: customer can select objects/layers, move, resize, rotate, align, recolor, change text, adjust spacing and undo/redo using phone touch gestures.
+Responsive preview: editor must work on Android/iPhone touch screens and desktop mouse/keyboard.
+Design categories
+Architecture concepts: floor plans, house layouts, room arrangements, building elevations, exterior/interior concepts, 2D and 3D visualisations.
+Advertising: banners, posters, flyers, brochures, social media creatives, thumbnails, business promotions and typography.
+Branding: logos, identity concepts, product mockups and presentation graphics.
+Signage concepts: LED signboards, acrylic letters, stainless-steel letters, 3D logos, nameplates, indoor/outdoor signage and backlit displays.
+Custom/open-ended designs: customer can describe a different design category.
+AI output and editor requirements
+Generate an initial preview and clearly label it as an AI-generated concept.
+Show generation status, errors and retry guidance. Never show a fake success result.
+Keep the original prompt, input files, generated preview, edit history and project metadata linked to the customer's account.
+Allow manual editing without consuming AI credits. Manual editor actions must remain free, subject to normal account/storage limits disclosed in policy.
+Provide undo/redo, zoom, layers/object selection, snap/alignment guides, text controls, shapes, color picker, image placement and canvas resize where technically supported.
+Customer must see the credit cost before any paid AI generation, upscaling or export.
+Never deduct credits for a failed technical request. If a request fails after a debit, refund the debit automatically and log it.
+Building plan safety and accuracy
+Building/floor-plan output must be described as a conceptual design or draft, not a certified construction drawing. Display a clear notice that dimensions, structure, fire safety, local building codes, electrical/plumbing and engineering calculations require review and approval by qualified local architects/engineers before construction. Do not claim regulatory compliance unless independently verified.
+Real file export
+Support genuine downloadable JPG/PNG and PDF exports.
+Support SVG only when the system produces a real vector document with editable vector paths/text, not by renaming a raster image to .svg.
+If a format is not genuinely supported, label it “Coming Soon”; never provide a fake file or empty download.
+Offer suitable resolution options and disclose whether the export is raster or vector.
+The 4K and final export actions must show their credit cost before confirmation.
+4. Division B — Advertising & Signboard Services
+Present this as a real established manufacturing/service business, with the approved heritage line: “Advertising and signboard business experience dating back to 1980.” Do not invent awards, certifications, factory capacity, client names or delivery promises.
+Services and product categories
+3D acrylic letters and illuminated acrylic letters.
+Stainless-steel letters and illuminated metal letters.
+Custom illuminated logos and 3D brand logos.
+LED signboards, glow signs and shop-front signage.
+Fabric UV print and backlit fabric LED signs.
+Blackout ultra-slim signs, clip-on boards and custom display boards.
+Indoor/outdoor branding, nameplates, corporate signage and custom fabrication.
+Materials may include acrylic, stainless steel, aluminium, iron/MS, mirror, vinyl and UV-printed materials, subject to actual capability and quotation.
+Enquiry and order flow
+Customer selects a product/service or chooses custom work.
+Customer uploads artwork/design or attaches a design made in the AI Design Studio.
+Customer enters dimensions and unit (inch, feet, mm, cm, metre), quantity, material, colour, lighting requirement and installation preference.
+Customer enters delivery country/city/postal address and contact details.
+System creates an enquiry with unique reference number and sends it to the owner/admin.
+Owner reviews specifications, production feasibility, shipping/installation, taxes and delivery, then sends a written quotation.
+If accepted, customer pays the agreed advance (owner's current intended standard is 50%, where applicable). Remaining balance, production and dispatch status are tracked.
+Do not calculate a final fixed price from incomplete specifications. Display indicative prices only when the owner has confirmed the rate card. Delivery, transport, installation, packaging, customs/duties and applicable taxes must be separately stated in the quotation.
+International customers may enquire, but shipping, customs, installation and local compliance must be confirmed case by case. Do not promise worldwide installation or delivery where it is not available.
+5. Accounts, Google Login and Customer Dashboard
+Google sign-in must work on the production domain and approved redirect URLs.
+After login, show the customer account, current plan, available WearStay Design Credits, trial status, saved projects, downloads, payment history and subscription expiry.
+Keep customer data separated using Supabase Row Level Security (RLS). A customer must never access another customer's projects, files, credits or payment records.
+Provide account deletion/data export process and explain retention periods.
+Admin access must be role-based and never granted merely because a user changes a client-side value.
+Login failures must show actionable messages and be logged without exposing secrets.
+6. Free Preview, Subscription and Credit Rules
+Current intended commercial model: subscription-only for paid AI use. Do not introduce one-time credit packs unless the owner later approves that change. Subscription renewal is manual; do not silently auto-renew.
+Free trial
+One free AI design preview per verified Google account, subject to anti-abuse checks and an overall business spending cap.
+Free preview is preview-only: no free 4K export or final downloadable file.
+If the AI request fails due to a technical/system error, restore the free trial entitlement.
+Clearly disclose any watermark, preview resolution, limits and what is included.
+Free trial still costs the business money. Enforce a capped trial budget and pause new free generations when the cap is reached.
+Paid credits
+Use internal “WearStay Design Credits” in the customer interface. Never expose raw Gemini/API tokens as customer currency.
+Owner's current proposed rule: 4K high-resolution image = 5 credits; final file download/export = 15 credits. Treat these as proposed settings until cost tests confirm they are financially safe.
+Show exact credit cost before each action; show the remaining balance after it.
+Manual editing is free and must not consume AI credits.
+Define separate costs for normal generation, retries, 4K/upscale, PDF export and SVG/vector processing. Do not assume every model/action costs the same.
+Subscription credits, expiry and rollover rules must be displayed before payment. Owner must decide whether unused credits expire at plan expiry or roll over; do not silently choose.
+Proposed plan display — pending final unit economics
+These prices are owner-proposed ideas, not final published commitments. Before launch, calculate the actual AI model costs, payment fees, hosting/database costs, taxes, refunds, support and fraud losses. Set plan allowances so expected usage does not create a loss.
+Payments must be verified server-side using Razorpay signature/webhook validation. Only after verified payment should the subscription and credits be activated. Make webhook processing idempotent so duplicate events never grant duplicate credits.
+7. Revenue, Owner Allocation and Financial Controls
+Owner's target allocation idea: 70% owner allocation and 30% AI reserve. This is an internal allocation target, not guaranteed net profit. Actual profit is only known after all costs, taxes, refunds and liabilities.
+Record gross payment received.
+Record GST/other applicable taxes and payment gateway fees separately.
+Record refunds, chargebacks and failed-payment reversals.
+Record actual Gemini/API cost per request and per customer.
+Record hosting, database, storage, email, support and other operating costs.
+Maintain an AI reserve/budget and owner allocation ledger.
+Pause paid AI generation automatically when the AI reserve or configured spend limit is exhausted.
+Do not make API calls for paid generation until the customer has a valid paid entitlement and the budget check passes.
+Never assume Google promotional credits will always be available or cover all API costs.
+No system can guarantee zero owner liability, no hacking, uninterrupted uptime or profit. Use spending caps, monitoring, backups and clear customer terms to reduce risk. Customer receipts do not automatically pay Google's bill; the owner must configure billing and manage funds in the relevant provider account.
+8. AI Provider and  Promotional Credit
+Start with the existing Gemini API integration if it is already configured. Keep API keys on the server only, such as a Vercel server environment variable (example name: GEMINI_API_KEY).
+Do not put API keys in index.html, frontend JavaScript, GitHub source, screenshots, prompts or customer-visible code.
+One secure Gemini key can be used by server-side code to call supported models; model selection should be controlled by server configuration.
+Do not create additional keys/projects or change billing until the current project, key, quota and billing status have been audited.
+The owner reports seeing a  redeem/credit offer in Google AI Studio. This is unverified until the exact offer, eligibility, redemption state, linked Cloud billing account, eligible services and expiry are checked in the owner's account.
+Do not assume the  offer is cash, guaranteed, perpetual or usable for every Gemini API model. Do not build the business financial model assuming it will last.
+Never ask the owner to paste API keys or secrets into chat. Ask for redacted screenshots only.
+If the current Gemini request fails, display a useful error, preserve the customer's credit/trial, log the provider response safely, and avoid exposing internal stack traces or secret values.
+9. Existing Technology — Preserve and Audit
+Important: These integrations are reported by the owner as already connected, but their working status is not yet verified. Treat them as existing assets to audit, not as proof that every feature currently works.
+10. Security, Privacy and Abuse Prevention
+All secrets stay server-side; never expose API keys, Razorpay secret, webhook secret, Supabase service-role key or session secrets to the browser.
+Use Supabase RLS for every customer-owned table and storage object.
+Use server-side authorization for admin actions, credits, plan status, downloads and order access.
+Verify Razorpay payment signatures and webhook signatures; use idempotency and immutable transaction logs.
+Add per-user, per-IP and global rate limits; bot protection; upload size/type limits; malware scanning where available.
+Apply API usage quotas, maximum output limits, concurrency limits and automatic spend caps.
+Keep audit logs for logins, payments, credits, refunds, AI calls, exports, admin actions and order status changes.
+Do not log secrets or unnecessary sensitive customer content. Publish a clear privacy policy and retention/deletion rules.
+Add backups and a tested restore procedure before database schema changes.
+Use HTTPS, secure cookies/session handling, CSRF protections where applicable, input validation and dependency/security updates.
+No website is completely unhackable. The objective is layered security, least privilege, monitoring, backups and rapid incident response.
+11. Owner/Admin Dashboard
+Total revenue, verified payments, refunds, chargebacks, taxes and payment fees.
+Active/expired subscriptions, plan distribution, manual renewals and failed payments.
+Free trial accounts used, successful previews, failed requests and abuse flags.
+Credits issued, spent, refunded and outstanding.
+Gemini/API cost by day, model, user and feature.
+Hosting, database, storage and other operating costs.
+AI reserve balance, spend cap status, owner allocation estimate and actual net profit/loss.
+Advertising enquiries, quotations, advances, balances, production status and delivery status.
+Admin actions with audit trail. Admin dashboard must be protected by verified admin role and server checks.
+12. Mobile-First User Experience and Accessibility
+Design for Android mobile screens first; responsive on tablets and desktop.
+Large touch targets, simple language, visible progress and clear error recovery.
+Language selector and international-ready date, number, currency and measurement handling.
+Dimension units: mm, cm, metre, inch and feet. Store normalized measurements consistently.
+Customer can switch between metric and imperial units.
+Voice input should request microphone permission clearly and provide a text alternative.
+Provide accessible labels, keyboard navigation and readable contrast.
+Do not force a phone call for normal digital design or signage enquiry workflows; provide optional WhatsApp/email/contact where configured.
+13. Legal, Policies and Customer Transparency
+Terms of Service: acceptable use, AI limitations, user content rights, subscription scope, account restrictions and liability limits.
+Privacy Policy: collected data, purposes, providers, retention, deletion, international transfers and contact.
+Subscription/refund/cancellation policy: validity, manual renewal, credit rules, failed generation refunds and applicable consumer-law requirements.
+AI notice: outputs may be inaccurate, incomplete or unsuitable for regulated/professional use.
+Architecture notice: AI plans are concepts and require local professional review before construction.
+Advertising quotation: material, dimensions, finish, lighting, installation, delivery, taxes, customs, advance and balance terms.
+Show business identity/contact details only after owner confirms the exact current details.
+Have local legal/accounting professionals review tax, consumer, privacy and international-sale requirements before full commercial launch.
+14. SEO and Automatic Promotion
+Make separate indexable pages for AI Design Studio, architecture concepts, banner/poster design, logo design, signboard services and relevant product categories.
+Use unique titles, descriptions, headings, canonical URLs, sitemap.xml, robots.txt and structured data where accurate.
+Create real examples and case studies; do not publish fake customer reviews or fabricated portfolio work.
+Allow customers to share watermarked preview links only with their consent and privacy controls.
+Add optional referral links and customer sharing, with abuse prevention.
+Prepare social media content from genuine completed work, with customer permission.
+Set up Google Search Console and analytics with privacy disclosure. No promise of guaranteed rankings, leads or daily customers.
+Promotion automation can schedule approved posts and send opted-in email reminders; do not spam, scrape personal data or send unsolicited messages.
+15. Implementation Plan — One Safe Step at a Time
+Backup and inventory: Confirm ZIP backup; make a GitHub backup branch/tag; record current production commit, Vercel settings, Supabase schema and domain DNS. Never publish secrets in the backup.
+Read-only audit: Open existing AI Studio project; inspect app structure, current auth, Gemini API route, database calls, Razorpay flow, build errors and deployment logs. Do not edit yet.
+Fix login: Test Google OAuth locally/staging and production; correct authorized domains/redirect URLs; verify Supabase session persistence.
+Fix Gemini generation: Test server-side API key presence without printing it; test model availability, quota, billing, request schema and error handling.
+Build homepage and two divisions: Implement global AI Design Studio hero and separate Advertising Services/Since 1980 section.
+Build editor workflow: Implement text, voice, upload, preview, touch editing, project saving and real exports.
+Build plans and credits: Confirm model costs and plan allowance; implement one free preview, paid subscription credits, debit/refund logic and manual renewal.
+Secure payments: Verify Razorpay server-side, webhook signature, idempotency, subscription activation, expiry and refunds.
+Build signage enquiries: Implement product/service pages, upload, units/dimensions, quote requests, advance and order tracking.
+Admin and monitoring: Build financial ledger, API cost dashboard, budgets, alerts, abuse monitoring and order management.
+QA on staging: Test all flows with test payment mode and test users; run mobile, security, file export and failure-path checks.
+Production release: Merge approved branch, deploy to Vercel, run smoke tests, verify domain/HTTPS, monitor logs and keep rollback ready.
+16. Launch Acceptance Checklist — Nothing Is “Done” Until Tested
+☐ WearStay.com opens securely on mobile and desktop.
+☐ Homepage clearly shows AI Design Studio and Advertising Services as the only two main divisions.
+☐ Google Login works on the production domain and a new customer can sign in/out.
+☐ Customer A cannot read Customer B's projects, files, credits or orders.
+☐ Text prompt generates a real AI preview.
+☐ Voice input records/transcribes with permission and can be edited before generation.
+☐ Upload accepts only allowed file types/sizes and displays the reference correctly.
+☐ Touch editor moves/resizes/rotates objects and supports undo/redo.
+☐ Manual editing does not deduct AI credits.
+☐ One eligible account gets one preview; failed technical generation restores trial eligibility.
+☐ Paid generation checks active subscription, credits and global AI budget before calling Gemini.
+☐ Failed AI generation refunds credits and records the failure.
+☐ 4K/export costs are displayed before confirmation.
+☐ JPG/PNG/PDF files open and contain the expected output; SVG is genuine vector output or marked Coming Soon.
+☐ Razorpay payment is verified server-side; only verified payment activates a plan.
+☐ Duplicate webhooks do not duplicate subscription or credits.
+☐ Expired subscription stops paid AI actions and manual renewal works.
+☐ Advertising enquiry stores all dimensions, units, uploads and customer contact details.
+☐ Admin can send a quotation and update order/advance/balance status.
+☐ AI/API budget cap pauses generation automatically when reached.
+☐ Owner dashboard reports actual cost and profit/loss rather than invented estimates.
+☐ Privacy, terms, refund, AI and architecture notices are published.
+☐ Backup and rollback have been tested before production release.
+
+
+========================================================================
+END OF PART 1 — CONTINUED IN PART 2
+========================================================================
+
+WEARSTAY.COM — GOOGLE AI STUDIO IMPLEMENTATION INSTRUCTIONS
+UPLOAD FILE 2 OF 2 — Safe development, SEO, tracking, monetization and admin
+Source: user's supplied master DOCX. Text is organized for easy Google AI Studio upload.
+
+17. Instructions to Google AI Studio / Developer — Read Before Editing
+Treat this file as the project requirements document and source of truth.
+First inspect and explain the existing project architecture and current state. Do not immediately rewrite the app.
+Preserve the existing WearStay.com domain, GitHub repository, Vercel project, Supabase project, Google OAuth configuration and Razorpay account unless the owner explicitly approves a change.
+Do not delete, rotate, replace or expose existing environment variables, API keys, database tables, storage buckets, OAuth clients, payment products or DNS records without explicit owner approval.
+Never ask the owner to paste secrets into chat or source code. Give exact names of environment variables and tell the owner where to enter them securely.
+Do not claim a feature works until it has been tested end-to-end in the actual environment. Clearly separate implemented, configured, tested and pending items.
+Do not create fake previews, fake downloads, fake payment success, fake analytics, fake orders or placeholder buttons that appear functional.
+If a requirement cannot be implemented with the current stack, explain the limitation and propose the smallest safe change.
+Work in small, reversible steps on a feature branch. Provide a backup/rollback point before database or production changes.
+Use test mode for payments until all payment verification and refund paths pass. Never perform a live charge as a test without owner approval.
+Do not promise guaranteed income, global delivery, perfect building plans, zero cost, complete security or 100% uptime.
+At the end of each step, report: what changed, files changed, tests run, results, remaining risks and the exact next mobile action for the owner.
+18. Owner Decisions Still Required Before Commercial Launch
+Confirm final brand display: WearStay, DESIGNHUB GLOBAL, or “WearStay — DESIGNHUB GLOBAL”.
+Confirm whether “World 1st” should be replaced by the factual headline “A Global AI Design Studio”.
+Confirm final plan prices, included credits and validity after cost testing.
+Decide whether unused subscription credits expire at expiry or roll over; disclose this before payment.
+Confirm whether trial is one successful preview per Google account (recommended) and final trial preview resolution/watermark.
+Confirm final signage product rate card; earlier price notes differ and must not be published without owner confirmation.
+Confirm official business address, email, phone/WhatsApp and legal business name before publishing.
+Confirm supported countries, shipping/installation zones, currencies and tax handling.
+Confirm project/file retention duration and deletion policy.
+Verify whether the Google AI Studio  credit is actually redeemed, which billing account it is attached to, what services it covers and when it expires.
+Confirm Vercel and Supabase plan suitability and costs for commercial production.
+19. Project Definition in One Paragraph
+WearStay.com is a global, mobile-first platform with two divisions: (1) a multilingual AI Design Studio where customers can create designs through text, voice and uploads, edit them with touch controls, save projects and use paid subscriptions for AI generation and genuine final exports; and (2) an established advertising and signboard manufacturing service with business experience dating back to 1980, where customers can view products, submit artwork and specifications, request quotations and place orders. The platform uses the owner's existing Google AI Studio/Gemini, Google Login, Supabase, Razorpay, GitHub and Vercel setup, which must be audited and preserved. It must have secure server-side AI/payment handling, transparent subscription credits, strict spending caps, customer privacy, a real owner dashboard and a carefully tested production deployment.
+20. Important Note
+This document describes the intended business and technical requirements. It is not proof that the current website already implements them, and it is not a guarantee of revenue, promotional-credit eligibility, legal compliance, security or technical feasibility. All live changes must be tested against the actual existing project and provider accounts.
+Additional Requirements: SEO, Google Tracking, Search Console, Monetization & Admin Access
+This section extends the WearStay.com project specification. Implement these items without deleting existing working features, customer records, authentication settings, payment settings, DNS records, or deployment configuration. Back up the current production source and database before changes.
+1. Global SEO and Search Engine Readiness
+Set the public brand name to DESIGNHUB GLOBAL (website/domain: https://www.wearstay.com) where appropriate, with the tagline: “Create. Edit. Design. Convert. Download.”
+Use English as the default language and support correctly translated language-specific pages. Add a language switcher and appropriate hreflang tags only for pages that genuinely have translated equivalents.
+Give every indexable page a unique, accurate title tag, meta description, canonical URL, one clear H1, descriptive headings, and useful original page content.
+Create and maintain /robots.txt and /sitemap.xml. Include only canonical, public, indexable URLs in the sitemap; exclude admin pages, account pages, private projects, checkout, internal API routes, and duplicate or temporary URLs.
+Use clean, descriptive URLs and internal links. Add breadcrumbs where useful. Avoid keyword stuffing, doorway pages, duplicate pages, and automatically generated thin content.
+Add relevant structured data only when the page visibly supports it, such as Organization, WebSite, Product, Service, and BreadcrumbList. Do not add fake reviews, ratings, prices, or business details.
+Optimize images with descriptive alt text, suitable dimensions, modern formats where supported, and lazy loading below the fold. Maintain mobile usability, accessibility, and Core Web Vitals.
+Create helpful public landing pages for AI Design Studio, design categories, advertising/signboard services, pricing, FAQs, contact, privacy policy, terms, refund/cancellation policy, and shipping information.
+Keep private customer designs, uploaded files, personal details, and admin content out of search indexing. Apply authentication and storage access controls; robots.txt alone is not a security control.
+2. Google Search Console Setup
+Add https://www.wearstay.com as a Domain property in Google Search Console where possible; verify ownership using the DNS TXT record supplied by Search Console at the domain DNS provider.
+If using the URL-prefix property instead, use the exact HTML verification meta tag supplied by Search Console in the homepage <head> and keep it present after deployment.
+Do not invent or hard-code a verification token. The owner must copy the actual TXT record or meta tag from their own Search Console account.
+After verification, submit https://www.wearstay.com/sitemap.xml and inspect the homepage and important public landing pages with URL Inspection.
+Monitor indexing, sitemap processing, Core Web Vitals, mobile usability where reported, security issues, and manual actions. Fix genuine errors rather than creating duplicate URLs.
+Keep Search Console ownership under the owner's Google account and grant any developer access only when necessary.
+3. Google Tag, Analytics and Measurement
+Support Google tag (gtag.js) for Google Analytics 4 (GA4), or Google Tag Manager (GTM) if the owner chooses to manage tags centrally. Use one approach consistently; do not install duplicate GA4 tags.
+Use the real Measurement ID (G-XXXXXXXXXX) from the owner's GA4 property and, if using GTM, the real container ID (GTM-XXXXXXX). These are placeholders, not actual IDs.
+Place the tag in the correct site-wide location and verify that it fires once per page view. Keep tag configuration out of customer-facing text and do not expose secret credentials.
+Track privacy-conscious events such as sign_up, login, trial_preview_started, trial_preview_completed, subscription_checkout_started, payment_success, subscription_renewed, design_exported, and quote_request_submitted.
+Never send passwords, API keys, payment card details, private design prompts, uploaded file contents, phone numbers, email addresses, or other personally identifiable information to analytics.
+Add a clear privacy/cookie notice and consent controls where required by applicable laws and Google's policies. Respect consent choices and do not load non-essential tracking before consent where consent is required.
+Test tags with GA4 Realtime and Tag Assistant after deployment. Record the property IDs in the owner's private setup checklist, not in public source code if avoidable.
+4. Monetization and Revenue Controls
+Primary monetization: paid subscriptions for AI design usage, with manual renewal and no automatic renewal unless the owner later explicitly enables it.
+Keep the one-Google-account free preview as a limited, preview-only trial. No free final export in the trial. Apply server-side abuse controls and a strict trial/API budget.
+Use WearStay Design Credits internally. Show customers the credit price before generation, 4K processing, or final export. Never show Google API tokens or technical token counts as customer credits.
+The proposed pricing remains ₹99 / 7 days, ₹299 / 30 days, and ₹599 / 30 days until the owner confirms final pricing and credit allowances after real API-cost testing.
+The proposed 5-credit 4K generation and 15-credit final download charges are provisional and must be validated against actual model, storage, and processing costs before launch.
+Do not sell one-time credit packs under the current subscription-only business decision. Manual editor use should remain free, as specified.
+Use Razorpay with server-side payment verification, signed webhook validation, idempotency, refund handling, and automatic subscription/credit activation only after verified payment.
+Maintain a ledger for gross receipts, taxes, payment fees, refunds/chargebacks, AI/API reserve, hosting/storage costs, support/operating costs, and owner allocation. The 70% owner / 30% AI reserve is a target allocation, not guaranteed net profit.
+Add configurable monthly API spend limits, per-user limits, rate limits, alerts, and automatic pause when the AI budget is exhausted. Never silently charge the owner's personal payment method or run paid generation without a funded budget.
+Optional advertising monetization (for example Google AdSense) may be added only after the owner applies and the site is approved. Approval is not guaranteed. Do not display ads in the design editor, checkout, account pages, or admin panel; do not encourage accidental clicks.
+Do not count advertising income in the business forecast until the ad network has approved the site and actual revenue is recorded.
+5. Owner-Only Admin Panel and Access Control
+The sole initial owner/super-admin Google login email must be: ledsignadil@gmail.com.
+Grant the super-admin role only after the server verifies the authenticated Google account's email and email_verified status, and the email exactly matches ledsignadil@gmail.com.
+Do not rely on a hidden button, client-side email check, localStorage flag, or editable browser data to grant admin access. Enforce role checks on every admin API and database operation on the server.
+All other Google-login accounts must be ordinary customers by default, even if they know the admin email or modify browser requests. Never allow customers to promote themselves.
+Use Supabase Row Level Security (RLS) and server-side authorization so customers can access only their own profile, projects, files, orders, subscriptions, and payment records.
+Provide the owner dashboard with customer counts, subscriptions, trial usage, credit ledger, verified payments, refunds, AI/API costs, hosting costs, tax/fees, actual net result, AI budget, failed generations, abuse alerts, and signboard quote enquiries.
+Log important admin actions, protect admin sessions, require secure authentication, and provide a safe recovery process. Do not create a public admin registration page.
+Keep the admin email configurable in server-side environment configuration, but initialize it to ledsignadil@gmail.com. Do not put service-role keys or payment secrets in frontend code.
+6. Owner Setup Values Still Required
+The following values must be obtained from the owner's own Google/Razorpay accounts and entered into the correct dashboard or hosting environment. Never guess these values and never ask the owner to paste secret keys into chat.
+7. Final Acceptance Checks Before Going Live
+Search Console ownership is verified and sitemap is submitted successfully.
+Only one GA4 implementation is active and events are tested without leaking personal or secret data.
+Public pages have unique SEO metadata, canonical URLs, working robots.txt and sitemap.xml.
+Private account, admin, project, payment and uploaded-file URLs are not publicly indexable and are protected by server-side authorization.
+Only ledsignadil@gmail.com receives the owner/super-admin role; all other accounts remain customers.
+Razorpay payments are verified server-side before subscription credits are activated.
+API budget limits, trial caps, and automatic pause have been tested.
+AdSense is either not installed or has been installed only after approval and policy review.
+A full backup exists and all existing customer data, DNS, OAuth, Supabase and Vercel settings are preserved.
+Important: Google Search Console verification tokens, GA4 Measurement IDs, GTM Container IDs, AdSense publisher IDs, Gemini API keys, OAuth secrets, and Razorpay secrets are account-specific. This document defines where they belong; it does not contain or fabricate the owner's actual credentials.
+
+[TABLE 1]
+Website / Brand | WearStay.com (brand presentation may use DESIGNHUB GLOBAL if retained by owner)
+Business structure | Two divisions only: Global AI Design Studio + Advertising Services
+Existing technology | Google AI Studio / Gemini, Google Login, Supabase, Razorpay, GitHub, Vercel
+Document purpose | Single source of truth for AI Studio, developers, project planning, testing and launch
+
+[TABLE 2]
+Plan idea | Price idea | Validity idea | Credits / limits
+Starter | ₹99 | 7 days | To be calculated and confirmed
+Standard | ₹299 | 30 days | To be calculated and confirmed
+Pro | ₹599 | 30 days | To be calculated and confirmed
+
+[TABLE 3]
+Service | Current reported role | Required action
+Google AI Studio / Gemini | Existing AI project and generation integration | Open existing project; inspect build/runtime and Gemini calls; preserve current setup.
+Google Login | Customer authentication | Test OAuth client, allowed origins, redirect URLs and production domain.
+Supabase | Auth/database/storage | Audit tables, policies, RLS, storage permissions, backups and production URL/key configuration.
+Razorpay | Subscription payments | Audit products/plans, server verification, webhooks, test/live mode and refunds.
+GitHub | Source repository; reported repo: led signadil/Designhub- | Confirm correct repository/branch; preserve original backup; commit changes in a feature branch.
+Vercel | Production hosting/deployment | Audit project, domain, build settings and environment variables; preserve current live deployment.
+GoDaddy | Domain registrar | Keep WearStay.com domain and DNS unless owner explicitly approves changes.
+
+[TABLE 4]
+Service | Required owner-provided value
+Google Search Console | Actual DNS TXT verification record or HTML meta verification tag
+Google Analytics 4 | Actual Measurement ID (G-XXXXXXXXXX)
+Google Tag Manager (optional) | Actual Container ID (GTM-XXXXXXX)
+Google AdSense (optional) | Publisher ID and approval status, only if approved
+Gemini API | GEMINI_API_KEY stored server-side in Vercel environment variables
+Google Login | OAuth Client ID and Client Secret configured securely
+Admin access | ADMIN_EMAIL=ledsignadil@gmail.com, enforced server-side
+Payments | Razorpay Key ID, Key Secret and Webhook Secret stored server-side
