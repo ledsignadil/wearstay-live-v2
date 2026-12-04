@@ -614,7 +614,7 @@ app.get('/api/config', (_req: Request, res: Response) => {
     razorpayConfigured: rzpCfg.configured,
     ga4MeasurementId: ga4MeasurementId.startsWith('G-') ? ga4MeasurementId : '',
     gscVerification,
-    domain: 'https://www.wearstay.com',
+    domain: 'https://wearstay.com',
   });
 });
 
@@ -5791,17 +5791,55 @@ Return only valid JSON. Do not include extraneous conversational filler before o
 });
 
 // -------------------------------------------------------------
-// SEO & ROBOTS ROUTES
+// SEO, ROBOTS, SITEMAP, GOOGLE VERIFICATION & STATIC IMAGE ROUTES
 // -------------------------------------------------------------
 app.get('/robots.txt', (_req: Request, res: Response) => {
-  res.type('text/plain');
-  res.sendFile(path.join(__dirname, 'public', 'robots.txt'));
+  const candidates = [
+    path.join(__dirname, 'public', 'robots.txt'),
+    path.join(__dirname, 'dist', 'robots.txt'),
+    path.join(__dirname, 'robots.txt'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.sendFile(p);
+    }
+  }
+  return res.status(404).type('text/plain').send('Not found');
 });
 
 app.get('/sitemap.xml', (_req: Request, res: Response) => {
-  res.type('application/xml');
-  res.sendFile(path.join(__dirname, 'public', 'sitemap.xml'));
+  const candidates = [
+    path.join(__dirname, 'public', 'sitemap.xml'),
+    path.join(__dirname, 'dist', 'sitemap.xml'),
+    path.join(__dirname, 'sitemap.xml'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      return res.sendFile(p);
+    }
+  }
+  return res.status(404).type('text/plain').send('Not found');
 });
+
+app.get(/^\/(google[a-zA-Z0-9_-]+\.html)$/, (req: Request, res: Response) => {
+  const fileName = path.basename(req.path);
+  const candidates = [
+    path.join(__dirname, 'public', fileName),
+    path.join(__dirname, 'dist', fileName),
+    path.join(__dirname, fileName),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.sendFile(p);
+    }
+  }
+  return res.status(404).type('text/plain').send('Verification file not found');
+});
+
+app.use('/images', express.static(path.join(__dirname, 'public', 'images'), { maxAge: '30d' }));
 
 // -------------------------------------------------------------
 // VITE INTEGRATION (DEV & PROD)
