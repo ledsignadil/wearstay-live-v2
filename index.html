@@ -6121,7 +6121,7 @@
     }
 
     function openAccountAction() {
-      const hasUser = window.supabaseUser || localStorage.getItem('dh_user_email');
+      const hasUser = Boolean(window.supabaseUser && window.supabaseToken);
       if (hasUser) {
         openModal('dashboardModal');
         if (typeof loadUserProfile === 'function') loadUserProfile();
@@ -9018,115 +9018,146 @@
       } catch (e) {}
     }
 
-    async function initAuth() {
+    function getAuthRedirectUrl() {
       try {
-        // Purge any stale deleted-project values left in localStorage from older versions
+        const host = String(window.location.hostname || '').toLowerCase();
+        if (host === 'wearstay.com') return 'https://wearstay.com/';
+        return `${window.location.origin}/`;
+      } catch (e) {
+        return 'https://wearstay.com/';
+      }
+    }
+
+    function cleanOAuthParamsFromUrl() {
+      try {
+        const hasOAuthQuery = window.location.search.includes('code=') || window.location.search.includes('error=');
+        const hasOAuthHash = window.location.hash.includes('access_token=') || window.location.hash.includes('refresh_token=');
+        if (hasOAuthQuery || hasOAuthHash) {
+          const cleanHash = hasOAuthHash ? '' : (window.location.hash || '');
+          window.history.replaceState(null, '', window.location.pathname + cleanHash);
+        }
+      } catch (e) {}
+    }
+
+    async function initAuth() {
+      if (supabaseClient) return supabaseClient;
+      if (window.__wsInitAuthPromise) return window.__wsInitAuthPromise;
+
+      window.__wsInitAuthPromise = (async () => {
         try {
-          const oldUrl = localStorage.getItem('wearstay_supabase_url');
-          if (oldUrl && oldUrl.includes('pmfxyexwxwshbucjkgtwj')) {
-            localStorage.removeItem('wearstay_supabase_url');
-            localStorage.removeItem('wearstay_supabase_anon_key');
+          // Purge any stale deleted-project values left in localStorage from older versions
+          try {
+            const oldUrl = localStorage.getItem('wearstay_supabase_url');
+            if (oldUrl && oldUrl.includes('pmfxyexwxwshbucjkgtwj')) {
+              localStorage.removeItem('wearstay_supabase_url');
+              localStorage.removeItem('wearstay_supabase_anon_key');
+            }
+          } catch (e) {}
+
+          checkOAuthUrlErrors();
+
+          let url = '';
+          let key = '';
+
+          // 1. Always fetch live public Supabase config from backend /api/config
+          try {
+            const res = await fetch('/api/config', { cache: 'no-store' });
+            if (res.ok) {
+              const cfg = await res.json();
+              if (cfg.supabaseUrl && cfg.supabaseAnonKey && cfg.supabaseUrl.startsWith('http') && !cfg.supabaseUrl.includes('pmfxyexwxwshbucjkgtwj')) {
+                url = cfg.supabaseUrl.trim();
+                key = cfg.supabaseAnonKey.trim();
+                window.SUPABASE_URL = url;
+                window.SUPABASE_ANON_KEY = key;
+              }
+            }
+          } catch (e) {
+            console.warn('Config fetch notice:', e.message);
           }
-        } catch (e) {}
 
-        checkOAuthUrlErrors();
-
-        let url = '';
-        let key = '';
-
-        // 1. Always fetch live public Supabase config from backend /api/config
-        try {
-          const res = await fetch('/api/config', { cache: 'no-store' });
-          if (res.ok) {
-            const cfg = await res.json();
-            if (cfg.supabaseUrl && cfg.supabaseAnonKey && cfg.supabaseUrl.startsWith('http') && !cfg.supabaseUrl.includes('pmfxyexwxwshbucjkgtwj')) {
-              url = cfg.supabaseUrl.trim();
-              key = cfg.supabaseAnonKey.trim();
-              window.SUPABASE_URL = url;
-              window.SUPABASE_ANON_KEY = key;
+          // 2. Fallback to runtime window globals if already populated
+          if (!url || !key) {
+            const candidateUrl = window.SUPABASE_URL || window.__SUPABASE_URL__ || '';
+            const candidateKey = window.SUPABASE_ANON_KEY || window.__SUPABASE_ANON_KEY__ || '';
+            if (candidateUrl.startsWith('http') && !candidateUrl.includes('pmfxyexwxwshbucjkgtwj') && candidateKey && !candidateKey.includes('placeholder')) {
+              url = candidateUrl.trim();
+              key = candidateKey.trim();
             }
           }
-        } catch (e) {
-          console.warn('Config fetch notice:', e.message);
-        }
 
-        // 2. Fallback to runtime window globals if already populated
-        if (!url || !key) {
-          const candidateUrl = window.SUPABASE_URL || window.__SUPABASE_URL__ || '';
-          const candidateKey = window.SUPABASE_ANON_KEY || window.__SUPABASE_ANON_KEY__ || '';
-          if (candidateUrl.startsWith('http') && !candidateUrl.includes('pmfxyexwxwshbucjkgtwj') && candidateKey && !candidateKey.includes('placeholder')) {
-            url = candidateUrl.trim();
-            key = candidateKey.trim();
-          }
-        }
+          if (window.supabase && url && key && !url.includes('your-project-id')) {
+            const safeStorage = {
+              getItem: (k) => { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+              setItem: (k, v) => { try { window.localStorage.setItem(k, v); } catch (e) {} },
+              removeItem: (k) => { try { window.localStorage.removeItem(k); } catch (e) {} },
+            };
 
-        if (window.supabase && url && key && !url.includes('your-project-id')) {
-          supabaseClient = window.supabase.createClient(url, key, {
-            auth: {
-              flowType: 'pkce',
-              persistSession: true,
-              autoRefreshToken: true,
-              detectSessionInUrl: true,
-              storage: window.localStorage
-            }
-          });
-          window.supabaseClient = supabaseClient;
+            supabaseClient = window.supabase.createClient(url, key, {
+              auth: {
+                flowType: 'pkce',
+                persistSession: true,
+                autoRefreshToken: true,
+                detectSessionInUrl: true,
+                storage: safeStorage
+              }
+            });
+            window.supabaseClient = supabaseClient;
 
-          // Listen to live auth changes (Google OAuth PKCE redirect, sign-out, token refresh)
-          supabaseClient.auth.onAuthStateChange(async (event, session) => {
+            // Single site-wide listener for Google OAuth PKCE redirect, token refresh & sign-out
+            supabaseClient.auth.onAuthStateChange(async (event, session) => {
+              if (session?.user && session?.access_token) {
+                window.supabaseUser = session.user;
+                window.supabaseToken = session.access_token;
+                updateLoggedInUI(session.user, Boolean(window.userIsVerifiedOwner));
+
+                if (event === 'SIGNED_IN') {
+                  closeModal('loginModal');
+                  restorePendingActionAfterLogin();
+                  cleanOAuthParamsFromUrl();
+                  if (!window.__wsAuthEventTracked && typeof window.wsTrackEvent === 'function') {
+                    window.__wsAuthEventTracked = true;
+                    window.wsTrackEvent('login', { method: 'google' });
+                  }
+                } else if (event === 'INITIAL_SESSION') {
+                  cleanOAuthParamsFromUrl();
+                }
+
+                // Sync & auto-provision profile, user_credits & subscriptions on server
+                if (event !== 'TOKEN_REFRESHED') {
+                  await loadUserProfile();
+                }
+              } else if (event === 'SIGNED_OUT') {
+                window.__wsAuthEventTracked = false;
+                window.supabaseUser = null;
+                window.supabaseToken = null;
+                updateLoggedOutUI();
+              }
+            });
+
+            // Wait for Supabase SDK (including built-in detectSessionInUrl PKCE exchange) to resolve active session
+            const { data: { session } } = await supabaseClient.auth.getSession();
             if (session?.user && session?.access_token) {
               window.supabaseUser = session.user;
               window.supabaseToken = session.access_token;
-              updateLoggedInUI(session.user);
+              updateLoggedInUI(session.user, Boolean(window.userIsVerifiedOwner));
+              cleanOAuthParamsFromUrl();
               await loadUserProfile();
-              if (event === 'SIGNED_IN') {
-                closeModal('loginModal');
-                restorePendingActionAfterLogin();
-                if (!window.__wsAuthEventTracked && typeof window.wsTrackEvent === 'function') {
-                  window.__wsAuthEventTracked = true;
-                  window.wsTrackEvent('login', { method: 'google' });
-                }
-              }
-              // Clean OAuth code/hash parameters from address bar
-              if (window.location.hash.includes('access_token') || window.location.search.includes('code=')) {
-                try {
-                  window.history.replaceState(null, '', window.location.pathname);
-                } catch (e) {}
-              }
-            } else if (event === 'SIGNED_OUT') {
-              window.__wsAuthEventTracked = false;
-              window.supabaseUser = null;
-              window.supabaseToken = null;
+            } else {
               updateLoggedOutUI();
             }
-          });
-
-          // Handle explicit PKCE ?code= exchange if present in URL
-          const params = new URLSearchParams(window.location.search);
-          if (params.get('code') && typeof supabaseClient.auth.exchangeCodeForSession === 'function') {
-            try {
-              const { error: exErr } = await supabaseClient.auth.exchangeCodeForSession(window.location.href);
-              if (exErr) {
-                console.warn('OAuth code exchange notice:', exErr.message);
-              }
-              window.history.replaceState(null, '', window.location.pathname);
-            } catch (e) {}
           }
-
-          // Check current active session on load
-          const { data: { session } } = await supabaseClient.auth.getSession();
-          if (session?.user && session?.access_token) {
-            window.supabaseUser = session.user;
-            window.supabaseToken = session.access_token;
-            updateLoggedInUI(session.user);
-            await loadUserProfile();
-          } else {
-            updateLoggedOutUI();
+          return supabaseClient;
+        } catch (e) {
+          console.warn('Supabase client init notice:', e.message);
+          return null;
+        } finally {
+          if (!supabaseClient) {
+            window.__wsInitAuthPromise = null;
           }
         }
-      } catch (e) {
-        console.warn('Supabase client init notice:', e.message);
-      }
+      })();
+
+      return window.__wsInitAuthPromise;
     }
 
     function updateLoggedInUI(user, serverVerifiedAdmin = false) {
@@ -9168,9 +9199,11 @@
 
     async function loadUserProfile() {
       if (!window.supabaseToken) return;
+      if (window.__wsProfileLoadPromise) return window.__wsProfileLoadPromise;
 
-      try {
-        const res = await fetch('/api/auth/profile', {
+      window.__wsProfileLoadPromise = (async () => {
+        try {
+          const res = await fetch('/api/auth/profile', {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${window.supabaseToken}`
@@ -9270,8 +9303,13 @@
         }
       } catch (err) {
         console.warn('loadUserProfile error:', err);
+      } finally {
+        window.__wsProfileLoadPromise = null;
       }
+      })();
+      return window.__wsProfileLoadPromise;
     }
+    window.syncVerifiedGoogleAccount = loadUserProfile;
 
     /* PRIVACY-SAFE ANALYTICS, COOKIE CONSENT, METRIC/IMPERIAL SWITCH & SELF-SERVICE DATA EXPORT / DELETION */
     function setCookieConsent(choice) {
@@ -9406,6 +9444,12 @@
     async function signInWithGoogle() {
       setLoginMessage('');
 
+      if (window.supabaseUser && window.supabaseToken) {
+        closeModal('loginModal');
+        toast('You are already signed in.');
+        return;
+      }
+
       if (!supabaseClient) {
         toast('Connecting to authentication service...');
         await initAuth();
@@ -9426,7 +9470,7 @@
       toast('Redirecting to Google Sign-In...');
 
       try {
-        const redirectTo = `${window.location.origin}/`;
+        const redirectTo = getAuthRedirectUrl();
         const isInIframe = window.self !== window.top;
 
         if (!isInIframe) {
@@ -9544,7 +9588,7 @@
         const { data, error } = await supabaseClient.auth.signUp({
           email,
           password: pass,
-          options: { emailRedirectTo: `${window.location.origin}/` }
+          options: { emailRedirectTo: getAuthRedirectUrl() }
         });
         if (error) {
           setLoginMessage(error.message);
@@ -9587,7 +9631,7 @@
       try {
         const { error } = await supabaseClient.auth.signInWithOtp({
           email,
-          options: { emailRedirectTo: `${window.location.origin}/` }
+          options: { emailRedirectTo: getAuthRedirectUrl() }
         });
         if (error) {
           setLoginMessage(error.message);

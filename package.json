@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "vite build && node scripts/build-vercel-api.mjs",
     "start": "NODE_ENV=production tsx server.ts",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist api/_server.mjs server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

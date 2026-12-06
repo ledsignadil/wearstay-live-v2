@@ -37,6 +37,11 @@
       ]
     }
   ],
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "api/_server.mjs"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",

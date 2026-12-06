@@ -454,10 +454,11 @@ function resolveSafeEnvKey(envNames: string[], fallback: string = ''): string {
   return fallback;
 }
 
-const SUPABASE_URL = resolveSafeEnvKey(
-  ['VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'SUPABASE_URL', 'DATABASE_URL', 'REACT_APP_SUPABASE_URL'],
+const rawSupabaseUrl = resolveSafeEnvKey(
+  ['SUPABASE_URL', 'VITE_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'REACT_APP_SUPABASE_URL', 'DATABASE_URL'],
   ''
 ).replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '').trim();
+const SUPABASE_URL = /^https?:\/\//i.test(rawSupabaseUrl) ? rawSupabaseUrl : '';
 
 // Anon key: supports Legacy JWT Anon or new Publishable Key directly from runtime environment
 const SUPABASE_ANON_KEY = resolveSafeEnvKey(
@@ -602,6 +603,10 @@ app.get('/api/config', (_req: Request, res: Response) => {
   const rzpCfg = getRazorpayConfig();
   const ga4MeasurementId = cleanEnvVar(process.env.GA4_MEASUREMENT_ID || process.env.VITE_GA4_MEASUREMENT_ID);
   const gscVerification = cleanEnvVar(process.env.GOOGLE_SEARCH_CONSOLE_VERIFICATION);
+  const rawDomain = cleanEnvVar(process.env.PRODUCTION_DOMAIN || process.env.APP_URL || 'https://wearstay.com');
+  const canonicalDomain = /^https?:\/\//i.test(rawDomain)
+    ? rawDomain.replace(/\/+$/, '').replace(/^https:\/\/www\.wearstay\.com$/i, 'https://wearstay.com')
+    : 'https://wearstay.com';
   res.json({
     supabaseUrl: SUPABASE_URL,
     supabaseAnonKey: SUPABASE_ANON_KEY,
@@ -614,7 +619,8 @@ app.get('/api/config', (_req: Request, res: Response) => {
     razorpayConfigured: rzpCfg.configured,
     ga4MeasurementId: ga4MeasurementId.startsWith('G-') ? ga4MeasurementId : '',
     gscVerification,
-    domain: 'https://wearstay.com',
+    domain: canonicalDomain,
+    redirectUrl: `${canonicalDomain}/`,
   });
 });
 
@@ -761,6 +767,11 @@ async function ensureSupabaseUserRecords(authUser: any) {
 
   const result = {
     syncedToDb: false,
+    provisioned: {
+      profile: false,
+      credits: false,
+      subscription: false,
+    },
     freeTrialUsed: false,
     freeTrialUsedAt: null as string | null,
     dbCredits: null as number | null,
@@ -773,63 +784,132 @@ async function ensureSupabaseUserRecords(authUser: any) {
   if (!supabaseAdmin || !authUser?.id) return result;
 
   try {
-    // 1. Ensure profile exists without overwriting existing role/trial data
-    await supabaseAdmin
-      .from('profiles')
-      .upsert(
-        {
-          id: authUser.id,
-          email,
-          full_name: fullName,
-          avatar_url: avatarUrl,
-          role: isOwner ? 'admin' : 'user',
-          free_trial_used: false,
-        },
-        { onConflict: 'id', ignoreDuplicates: true }
-      );
+    // 1. Ensure profiles row exists without overwriting existing role or free_trial_used
+    let profileUpsertErr = (
+      await supabaseAdmin
+        .from('profiles')
+        .upsert(
+          {
+            id: authUser.id,
+            email,
+            full_name: fullName,
+            avatar_url: avatarUrl,
+            role: isOwner ? 'admin' : 'user',
+            free_trial_used: false,
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        )
+    ).error;
+
+    if (profileUpsertErr) {
+      // Fallback if optional free_trial_used column is missing on an older table
+      const fallbackProfile = await supabaseAdmin
+        .from('profiles')
+        .upsert(
+          {
+            id: authUser.id,
+            email,
+            full_name: fullName,
+            avatar_url: avatarUrl,
+            role: isOwner ? 'admin' : 'user',
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+      profileUpsertErr = fallbackProfile.error;
+    }
+    if (profileUpsertErr) {
+      console.warn('[Supabase profiles ensure notice]:', profileUpsertErr.message);
+    }
 
     // 2. Ensure user_credits row exists without overwriting existing balance
-    await supabaseAdmin
-      .from('user_credits')
-      .upsert(
-        {
-          user_id: authUser.id,
-          credits: 0,
-        },
-        { onConflict: 'user_id', ignoreDuplicates: true }
-      );
+    let creditsUpsertErr = (
+      await supabaseAdmin
+        .from('user_credits')
+        .upsert(
+          {
+            user_id: authUser.id,
+            credits: 0,
+            plan: 'free',
+          },
+          { onConflict: 'user_id', ignoreDuplicates: true }
+        )
+    ).error;
 
-    // 3. Ensure subscriptions row exists without overwriting active plans
-    await supabaseAdmin
-      .from('subscriptions')
-      .upsert(
-        {
-          user_id: authUser.id,
-          plan_name: 'free',
-          status: 'inactive',
-        },
-        { onConflict: 'user_id', ignoreDuplicates: true }
-      );
+    if (creditsUpsertErr) {
+      // Fallback if user_credits does not have a plan column
+      const fallbackCredits = await supabaseAdmin
+        .from('user_credits')
+        .upsert(
+          {
+            user_id: authUser.id,
+            credits: 0,
+          },
+          { onConflict: 'user_id', ignoreDuplicates: true }
+        );
+      creditsUpsertErr = fallbackCredits.error;
+    }
+    if (creditsUpsertErr) {
+      console.warn('[Supabase user_credits ensure notice]:', creditsUpsertErr.message);
+    }
 
-    // 4. Read real user-scoped records back
+    // 3. Ensure subscriptions row exists using canonical schema columns (plan, status, manual_renewal)
+    let subUpsertErr = (
+      await supabaseAdmin
+        .from('subscriptions')
+        .upsert(
+          {
+            user_id: authUser.id,
+            status: 'inactive',
+            plan: 'free',
+            amount: 0,
+            currency: 'INR',
+            credits: 0,
+            manual_renewal: true,
+          },
+          { onConflict: 'user_id', ignoreDuplicates: true }
+        )
+    ).error;
+
+    if (subUpsertErr) {
+      // Minimal fallback if optional columns differ on an existing table
+      const fallbackSub = await supabaseAdmin
+        .from('subscriptions')
+        .upsert(
+          {
+            user_id: authUser.id,
+            status: 'inactive',
+            plan: 'free',
+          },
+          { onConflict: 'user_id', ignoreDuplicates: true }
+        );
+      subUpsertErr = fallbackSub.error;
+    }
+    if (subUpsertErr) {
+      console.warn('[Supabase subscriptions ensure notice]:', subUpsertErr.message);
+    }
+
+    // 4. Read real user-scoped records back (strictly filtered by authUser.id)
     const [profileRes, creditsRes, subRes, projRes, ordersRes, paymentsRes] = await Promise.all([
-      supabaseAdmin.from('profiles').select('id, email, full_name, avatar_url, role, free_trial_used, free_trial_used_at').eq('id', authUser.id).maybeSingle(),
-      supabaseAdmin.from('user_credits').select('credits, updated_at').eq('user_id', authUser.id).maybeSingle(),
+      supabaseAdmin.from('profiles').select('*').eq('id', authUser.id).maybeSingle(),
+      supabaseAdmin.from('user_credits').select('*').eq('user_id', authUser.id).maybeSingle(),
       supabaseAdmin.from('subscriptions').select('*').eq('user_id', authUser.id).maybeSingle(),
       supabaseAdmin.from('projects').select('id, user_id, title, canvas_data, dimensions, unit, preview_url, created_at, updated_at').eq('user_id', authUser.id).order('updated_at', { ascending: false }).limit(25),
       supabaseAdmin.from('signage_orders').select('*').eq('user_id', authUser.id).order('created_at', { ascending: false }).limit(25),
-      supabaseAdmin.from('payments').select('*').eq('user_id', authUser.id).order('created_at', { ascending: false }).limit(20),
+      supabaseAdmin.from('payment_records').select('id, event_type, status, razorpay_payment_id, razorpay_order_id, plan, currency, gross_amount, is_refund, created_at').eq('user_id', authUser.id).order('created_at', { ascending: false }).limit(20),
     ]);
 
     if (!profileRes.error && profileRes.data) {
       result.syncedToDb = true;
+      result.provisioned.profile = true;
       result.freeTrialUsed = Boolean(profileRes.data.free_trial_used);
       result.freeTrialUsedAt = profileRes.data.free_trial_used_at || null;
     }
     if (!creditsRes.error && creditsRes.data && typeof creditsRes.data.credits === 'number') {
+      result.provisioned.credits = true;
       result.dbCredits = creditsRes.data.credits;
     }
     if (!subRes.error && subRes.data) {
+      result.provisioned.subscription = true;
       result.activeSubscription = subRes.data;
     }
     if (!projRes.error && Array.isArray(projRes.data)) {
@@ -849,7 +929,16 @@ async function ensureSupabaseUserRecords(authUser: any) {
       result.dbOrders = ordersRes.data;
     }
     if (!paymentsRes.error && Array.isArray(paymentsRes.data)) {
-      result.dbPayments = paymentsRes.data;
+      result.dbPayments = paymentsRes.data.map((p: any) => ({
+        id: p.id,
+        reference: p.razorpay_payment_id || p.razorpay_order_id || p.id,
+        plan: p.plan || 'plan',
+        currency: p.currency || 'INR',
+        amount: Number(p.gross_amount || 0),
+        status: p.status || 'received',
+        isRefund: Boolean(p.is_refund),
+        createdAt: p.created_at,
+      }));
     }
   } catch (err) {
     console.warn('Supabase user sync notice:', err);
@@ -872,19 +961,33 @@ app.get(['/api/auth/profile', '/api/auth/me'], async (req: Request, res: Respons
   const avatarUrl = authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || '';
   const userState = getOrCreateUserState(resolvedUserId, resolvedEmail);
 
-  // Sync with Supabase tables (profiles, user_credits, subscriptions, projects, orders, payments)
+  // Sync & auto-provision Supabase rows (profiles, user_credits, subscriptions)
   const dbSync = await ensureSupabaseUserRecords(authUser);
 
   if (dbSync.dbCredits !== null) {
     (userState as any).credits = dbSync.dbCredits;
   }
 
-  if (dbSync.activeSubscription && dbSync.activeSubscription.status === 'active') {
-    userState.status = 'active';
-    userState.plan = 'pro';
-    (userState as any).activePlan = dbSync.activeSubscription.plan_name || 'standard';
-    if (dbSync.activeSubscription.current_period_end) {
-      userState.renewalDate = dbSync.activeSubscription.current_period_end;
+  if (dbSync.activeSubscription) {
+    const subRow = dbSync.activeSubscription;
+    const subPlan = String(subRow.plan || subRow.plan_name || 'free').trim().toLowerCase();
+    const subExpires = subRow.expires_at || subRow.current_period_end || null;
+    const isExpired = Boolean(subExpires && !Number.isNaN(Date.parse(subExpires)) && Date.parse(subExpires) < Date.now());
+
+    if (subRow.status === 'active' && !isExpired) {
+      userState.status = 'active';
+      userState.plan = subPlan !== 'free' ? 'pro' : 'free';
+      (userState as any).activePlan = subPlan !== 'free' ? subPlan : 'standard';
+      if (subExpires) {
+        userState.renewalDate = subExpires;
+      }
+    } else if (subRow.status !== 'active' || isExpired) {
+      userState.status = isExpired ? 'expired' : 'trial';
+      userState.plan = 'free';
+      (userState as any).activePlan = 'free';
+      if (subExpires) {
+        userState.renewalDate = subExpires;
+      }
     }
   }
 
@@ -946,6 +1049,7 @@ app.get(['/api/auth/profile', '/api/auth/me'], async (req: Request, res: Respons
   res.json({
     success: true,
     syncedToSupabase: dbSync.syncedToDb,
+    provisioned: dbSync.provisioned,
     user: {
       id: resolvedUserId,
       email: resolvedEmail,
@@ -4691,43 +4795,60 @@ app.get('/api/user/subscription-status', async (req: Request, res: Response) => 
     }
 
     const userId = authUser.id;
-    const email = authUser.email || '';
+    const email = (authUser.email || '').trim().toLowerCase();
+    const isAdmin = isVerifiedOwner(authUser);
 
     let state = getOrCreateUserState(userId, email || undefined);
 
-    // If Supabase admin available, check for stored subscription record
-    if (supabaseAdmin && authUser) {
-      const { data: subRecord } = await supabaseAdmin
-        .from('subscriptions')
-        .select('*')
-        .eq('user_id', userId)
-        .maybeSingle();
+    // Ensure profiles, user_credits, and subscriptions rows exist in Supabase for signed-in user
+    const dbSync = await ensureSupabaseUserRecords(authUser);
+    if (dbSync.dbCredits !== null) {
+      (state as any).credits = dbSync.dbCredits;
+    }
 
-      if (subRecord && subRecord.status === 'active') {
-        state.plan = 'pro';
+    if (dbSync.activeSubscription) {
+      const subRecord = dbSync.activeSubscription;
+      const subPlan = String(subRecord.plan || subRecord.plan_name || 'free').trim().toLowerCase();
+      const subExpires = subRecord.expires_at || subRecord.current_period_end || null;
+      const isExpired = Boolean(subExpires && !Number.isNaN(Date.parse(subExpires)) && Date.parse(subExpires) < Date.now());
+
+      if (subRecord.status === 'active' && !isExpired) {
+        state.plan = subPlan !== 'free' ? 'pro' : 'free';
         state.status = 'active';
-        if (subRecord.updated_at) {
-          const ren = new Date(subRecord.updated_at);
-          ren.setDate(ren.getDate() + 30);
-          state.renewalDate = ren.toISOString();
+        (state as any).activePlan = subPlan !== 'free' ? subPlan : 'standard';
+        if (subExpires) {
+          state.renewalDate = subExpires;
         }
+      } else if (subRecord.status !== 'active' || isExpired) {
+        state.plan = 'free';
+        state.status = isExpired ? 'expired' : 'trial';
+        (state as any).activePlan = 'free';
+        if (subExpires) state.renewalDate = subExpires;
       }
     }
 
-    const isPro = state.plan === 'pro' && state.status === 'active';
+    const isPro = (state.plan === 'pro' && state.status === 'active') || isAdmin;
     const maxText = isPro ? MONTHLY_TEXT_REQUEST_LIMIT : 10;
     const maxImg = isPro ? MONTHLY_IMAGE_REQUEST_LIMIT : 5;
     const maxCad = isPro ? MONTHLY_CAD_REQUEST_LIMIT : 3;
 
     res.json({
+      authenticated: true,
+      syncedToSupabase: dbSync.syncedToDb,
+      provisioned: dbSync.provisioned,
       userId: state.userId,
       email: state.email,
+      isAdmin,
       plan: state.plan,
-      planName: isPro ? `${(state as any).activePlan ? ((state as any).activePlan.toUpperCase() + ' Active') : 'Subscriber Active'}` : ((state as any).credits >= 10 ? 'Free Demo Trial Active' : 'Starter Trial'),
+      planName: isAdmin
+        ? 'Owner Super-Admin'
+        : isPro
+          ? `${(state as any).activePlan ? ((state as any).activePlan.toUpperCase() + ' Active') : 'Subscriber Active'}`
+          : 'Free Account',
       status: state.status,
       isPro,
       credits: (state as any).credits !== undefined ? (state as any).credits : 0,
-      activePlan: (state as any).activePlan || (isPro ? 'pro' : 'free'),
+      activePlan: isAdmin ? 'owner' : ((state as any).activePlan || (isPro ? 'pro' : 'free')),
       renewalDate: state.renewalDate,
       usage: {
         textRequests: { used: state.textRequestsUsed, limit: maxText, remaining: Math.max(0, maxText - state.textRequestsUsed) },
@@ -5889,13 +6010,18 @@ if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
     }
     next();
   });
-} else if (process.env.NODE_ENV === 'production') {
+} else if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
   const distPath = path.join(__dirname, 'dist');
   app.use(express.static(distPath));
   app.get('*', (_req: Request, res: Response) => {
     res.sendFile(path.join(distPath, 'index.html'));
   });
 }
+
+// Clean JSON 404 for unmatched /api/* routes (prevents HTML responses in Vercel serverless)
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API route not found' });
+});
 
 let server: any = null;
 if (!process.env.VERCEL) {
