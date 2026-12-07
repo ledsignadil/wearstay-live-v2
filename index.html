@@ -3397,8 +3397,12 @@
       </select>
 
       <div id="authUserPill" style="display:none; align-items:center; gap:6px;">
-        <button type="button" class="ws-auth-btn" style="background:#1B1B21; color:#F4F4F6; border:1px solid rgba(255,255,255,0.12);" onclick="openModal('dashboardModal')">
-          <span id="headerCreditCount" data-i18n="account_label">Account</span>
+        <button type="button" class="ws-auth-btn" style="background:#1B1B21; color:#F4F4F6; border:1px solid rgba(255,255,255,0.12); display:inline-flex; align-items:center; gap:6px; max-width:220px;" onclick="openModal('dashboardModal')">
+          <img id="headerUserAvatar" alt="" referrerpolicy="no-referrer" style="display:none; width:20px; height:20px; border-radius:999px; object-fit:cover; flex-shrink:0;">
+          <span id="headerUserInitial" style="display:inline-flex; width:20px; height:20px; border-radius:999px; background:#F5C542; color:#09090B; font-size:11px; font-weight:800; align-items:center; justify-content:center; flex-shrink:0;">U</span>
+          <span id="headerUserName" style="max-width:96px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600;">Account</span>
+          <span style="opacity:0.4;">·</span>
+          <span id="headerCreditCount" data-i18n="account_label" style="color:#F5C542; font-weight:700; white-space:nowrap;">0 Credits</span>
         </button>
         <button type="button" class="ws-auth-btn desktop-only-control" style="background:transparent; color:#A1A1AA; border:1px solid rgba(255,255,255,0.1);" onclick="handleSignOut()" data-i18n="sign_out">
           Sign out
@@ -6648,14 +6652,23 @@
     window.hasActiveSubscription = hasActiveSubscription;
     window.updatePaywallUI = updatePaywallUI;
 
-    window.addEventListener('DOMContentLoaded', () => {
-      initDraftingBoard();
-      recalcMfgOrderQuote();
-      updatePaywallUI();
-      if (typeof updateExportDimLabel === 'function') updateExportDimLabel();
-      if (typeof updateExportHubPricingUI === 'function') updateExportHubPricingUI();
-      initAuth();
-    });
+    function bootWearStayApp() {
+      if (window.__wsAppBooted) return;
+      window.__wsAppBooted = true;
+      // Start auth/PKCE session bootstrap FIRST so no unrelated UI init error can ever block login
+      try { initAuth(); } catch (e) { console.warn('initAuth boot notice:', e?.message || e); }
+      try { initDraftingBoard(); } catch (e) { console.warn('initDraftingBoard notice:', e?.message || e); }
+      try { recalcMfgOrderQuote(); } catch (e) { console.warn('recalcMfgOrderQuote notice:', e?.message || e); }
+      try { updatePaywallUI(); } catch (e) { console.warn('updatePaywallUI notice:', e?.message || e); }
+      try { if (typeof updateExportDimLabel === 'function') updateExportDimLabel(); } catch (e) {}
+      try { if (typeof updateExportHubPricingUI === 'function') updateExportHubPricingUI(); } catch (e) {}
+    }
+
+    if (document.readyState === 'loading') {
+      window.addEventListener('DOMContentLoaded', bootWearStayApp);
+    } else {
+      bootWearStayApp();
+    }
 
     let snapGuidesEnabled = true;
     let activeSnapGuides = { v: null, h: null };
@@ -8303,7 +8316,7 @@
       }
 
       const spec = getExportSpec(currentExportFormat, currentExportResolution);
-      const isOwner = String(window.supabaseUser.email || '').toLowerCase() === 'ledsignadil@gmail.com';
+      const isOwner = Boolean(window.userIsVerifiedOwner);
       const currentBalance = Math.max(0, parseInt(localStorage.getItem('dh_user_credits') || '0', 10) || 0);
       const effectiveCost = isOwner ? 0 : spec.cost;
       const balanceAfter = Math.max(0, currentBalance - effectiveCost);
@@ -9018,6 +9031,26 @@
       } catch (e) {}
     }
 
+    function formatSafeAuthError(err, fallback) {
+      const code = err && err.code ? String(err.code).replace(/[^a-zA-Z0-9_.-]/g, '') : '';
+      const status = err && err.status ? `HTTP ${Number(err.status)}` : '';
+      let msg = (err && (err.message || err.error_description))
+        ? String(err.message || err.error_description)
+        : (fallback || 'Sign-in could not be completed.');
+      msg = msg
+        .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, '[redacted]')
+        .replace(/(?:access_token|refresh_token|apikey|bearer|secret)[=:\s]+\S+/gi, '[redacted]')
+        .slice(0, 180);
+      const prefix = [code, status].filter(Boolean).join(' · ');
+      return prefix ? `[${prefix}] ${msg}` : msg;
+    }
+
+    function showAuthErrorInModal(err, fallback) {
+      const safeText = formatSafeAuthError(err, fallback);
+      setLoginMessage(safeText, false);
+      openModal('loginModal');
+    }
+
     function getAuthRedirectUrl() {
       try {
         const host = String(window.location.hostname || '').toLowerCase();
@@ -9030,13 +9063,47 @@
 
     function cleanOAuthParamsFromUrl() {
       try {
-        const hasOAuthQuery = window.location.search.includes('code=') || window.location.search.includes('error=');
+        const urlObj = new URL(window.location.href);
+        const hadCode = urlObj.searchParams.has('code');
+        const hadState = urlObj.searchParams.has('state');
+        const hadError = urlObj.searchParams.has('error') || urlObj.searchParams.has('error_description');
         const hasOAuthHash = window.location.hash.includes('access_token=') || window.location.hash.includes('refresh_token=');
-        if (hasOAuthQuery || hasOAuthHash) {
+        if (hadCode || hadState || hadError || hasOAuthHash) {
+          urlObj.searchParams.delete('code');
+          urlObj.searchParams.delete('state');
+          urlObj.searchParams.delete('error');
+          urlObj.searchParams.delete('error_description');
+          urlObj.searchParams.delete('error_code');
+          const cleanSearch = urlObj.searchParams.toString();
           const cleanHash = hasOAuthHash ? '' : (window.location.hash || '');
-          window.history.replaceState(null, '', window.location.pathname + cleanHash);
+          const cleanUrl = urlObj.pathname + (cleanSearch ? `?${cleanSearch}` : '') + cleanHash;
+          window.history.replaceState(null, '', cleanUrl);
         }
       } catch (e) {}
+    }
+
+    async function applyAuthenticatedSession(session, isFreshSignIn = false) {
+      if (!session?.user || !session?.access_token) return false;
+      window.supabaseUser = session.user;
+      window.supabaseToken = session.access_token;
+      updateLoggedInUI(session.user, Boolean(window.userIsVerifiedOwner));
+      setLoginMessage('');
+      closeModal('loginModal');
+
+      if (isFreshSignIn) {
+        restorePendingActionAfterLogin();
+        if (!window.__wsAuthEventTracked && typeof window.wsTrackEvent === 'function') {
+          window.__wsAuthEventTracked = true;
+          window.wsTrackEvent('login', { method: 'google' });
+        }
+      }
+
+      // Sync both /api/auth/profile and /api/user/subscription-status with Authorization Bearer token
+      await Promise.allSettled([
+        loadUserProfile(),
+        typeof fetchUserSubscriptionStatus === 'function' ? fetchUserSubscriptionStatus() : Promise.resolve()
+      ]);
+      return true;
     }
 
     async function initAuth() {
@@ -9044,6 +9111,10 @@
       if (window.__wsInitAuthPromise) return window.__wsInitAuthPromise;
 
       window.__wsInitAuthPromise = (async () => {
+        const initialParams = new URLSearchParams(window.location.search);
+        const pkceCode = initialParams.get('code');
+        const hasOAuthReturn = Boolean(pkceCode || window.location.hash.includes('access_token='));
+
         try {
           // Purge any stale deleted-project values left in localStorage from older versions
           try {
@@ -9058,6 +9129,7 @@
 
           let url = '';
           let key = '';
+          let configError = null;
 
           // 1. Always fetch live public Supabase config from backend /api/config
           try {
@@ -9069,10 +9141,14 @@
                 key = cfg.supabaseAnonKey.trim();
                 window.SUPABASE_URL = url;
                 window.SUPABASE_ANON_KEY = key;
+              } else {
+                configError = { code: 'CONFIG_INCOMPLETE', message: 'Server /api/config returned missing Supabase public config.' };
               }
+            } else {
+              configError = { code: 'CONFIG_HTTP_ERROR', status: res.status, message: 'Could not load auth configuration from server.' };
             }
           } catch (e) {
-            console.warn('Config fetch notice:', e.message);
+            configError = { code: 'CONFIG_NETWORK_ERROR', message: e?.message || 'Network error fetching /api/config.' };
           }
 
           // 2. Fallback to runtime window globals if already populated
@@ -9082,73 +9158,146 @@
             if (candidateUrl.startsWith('http') && !candidateUrl.includes('pmfxyexwxwshbucjkgtwj') && candidateKey && !candidateKey.includes('placeholder')) {
               url = candidateUrl.trim();
               key = candidateKey.trim();
+              configError = null;
             }
           }
 
-          if (window.supabase && url && key && !url.includes('your-project-id')) {
-            const safeStorage = {
-              getItem: (k) => { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
-              setItem: (k, v) => { try { window.localStorage.setItem(k, v); } catch (e) {} },
-              removeItem: (k) => { try { window.localStorage.removeItem(k); } catch (e) {} },
-            };
+          if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+            if (hasOAuthReturn) {
+              showAuthErrorInModal({ code: 'SDK_UNAVAILABLE', message: 'Supabase Auth SDK failed to load. Disable script blocker or refresh.' });
+            }
+            return null;
+          }
 
-            supabaseClient = window.supabase.createClient(url, key, {
-              auth: {
-                flowType: 'pkce',
-                persistSession: true,
-                autoRefreshToken: true,
-                detectSessionInUrl: true,
-                storage: safeStorage
-              }
-            });
-            window.supabaseClient = supabaseClient;
+          if (!url || !key || url.includes('your-project-id')) {
+            if (hasOAuthReturn) {
+              showAuthErrorInModal(configError || { code: 'AUTH_NOT_CONFIGURED', message: 'Authentication configuration is unavailable.' });
+            }
+            return null;
+          }
 
-            // Single site-wide listener for Google OAuth PKCE redirect, token refresh & sign-out
-            supabaseClient.auth.onAuthStateChange(async (event, session) => {
-              if (session?.user && session?.access_token) {
-                window.supabaseUser = session.user;
-                window.supabaseToken = session.access_token;
-                updateLoggedInUI(session.user, Boolean(window.userIsVerifiedOwner));
+          const safeStorage = {
+            getItem: (k) => { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+            setItem: (k, v) => { try { window.localStorage.setItem(k, v); } catch (e) {} },
+            removeItem: (k) => { try { window.localStorage.removeItem(k); } catch (e) {} },
+          };
 
-                if (event === 'SIGNED_IN') {
-                  closeModal('loginModal');
-                  restorePendingActionAfterLogin();
-                  cleanOAuthParamsFromUrl();
-                  if (!window.__wsAuthEventTracked && typeof window.wsTrackEvent === 'function') {
-                    window.__wsAuthEventTracked = true;
-                    window.wsTrackEvent('login', { method: 'google' });
-                  }
-                } else if (event === 'INITIAL_SESSION') {
-                  cleanOAuthParamsFromUrl();
-                }
+          // Keep detectSessionInUrl: false so we control PKCE exchangeCodeForSession strictly ONCE
+          // and never lose or swallow exchange errors.
+          supabaseClient = window.supabase.createClient(url, key, {
+            auth: {
+              flowType: 'pkce',
+              persistSession: true,
+              autoRefreshToken: true,
+              detectSessionInUrl: false,
+              storage: safeStorage
+            }
+          });
+          window.supabaseClient = supabaseClient;
 
-                // Sync & auto-provision profile, user_credits & subscriptions on server
-                if (event !== 'TOKEN_REFRESHED') {
-                  await loadUserProfile();
-                }
-              } else if (event === 'SIGNED_OUT') {
-                window.__wsAuthEventTracked = false;
-                window.supabaseUser = null;
-                window.supabaseToken = null;
-                updateLoggedOutUI();
-              }
-            });
-
-            // Wait for Supabase SDK (including built-in detectSessionInUrl PKCE exchange) to resolve active session
-            const { data: { session } } = await supabaseClient.auth.getSession();
+          // Single site-wide listener for SIGNED_IN, INITIAL_SESSION, TOKEN_REFRESHED & SIGNED_OUT
+          supabaseClient.auth.onAuthStateChange(async (event, session) => {
             if (session?.user && session?.access_token) {
               window.supabaseUser = session.user;
               window.supabaseToken = session.access_token;
-              updateLoggedInUI(session.user, Boolean(window.userIsVerifiedOwner));
-              cleanOAuthParamsFromUrl();
-              await loadUserProfile();
-            } else {
+              if (event === 'TOKEN_REFRESHED') {
+                return;
+              }
+              await applyAuthenticatedSession(session, event === 'SIGNED_IN');
+            } else if (event === 'SIGNED_OUT') {
+              window.__wsAuthEventTracked = false;
+              window.supabaseUser = null;
+              window.supabaseToken = null;
               updateLoggedOutUI();
             }
+          });
+
+          // STEP A: Explicit single-shot PKCE ?code= exchange on OAuth redirect
+          if (pkceCode && !window.__wsPkceExchangeDone) {
+            window.__wsPkceExchangeDone = true;
+            window.__wsPkceExchangeInFlight = true;
+            try {
+              const { data: exData, error: exErr } = await supabaseClient.auth.exchangeCodeForSession(pkceCode);
+              if (exErr) {
+                console.warn('PKCE code exchange failed:', exErr.code || '', exErr.message || '');
+                showAuthErrorInModal(
+                  exErr,
+                  'Google sign-in session exchange failed. Please try signing in again.'
+                );
+                updateLoggedOutUI();
+                return supabaseClient;
+              }
+              if (exData?.session?.user && exData?.session?.access_token) {
+                // Remove ?code= from address bar ONLY after successful exchange
+                cleanOAuthParamsFromUrl();
+                await applyAuthenticatedSession(exData.session, true);
+                return supabaseClient;
+              }
+              showAuthErrorInModal({
+                code: 'EMPTY_SESSION',
+                message: 'Google sign-in completed but no active session was returned. Please try again.'
+              });
+              updateLoggedOutUI();
+              return supabaseClient;
+            } catch (exCatch) {
+              showAuthErrorInModal(exCatch, 'Unexpected error finishing Google sign-in.');
+              updateLoggedOutUI();
+              return supabaseClient;
+            } finally {
+              window.__wsPkceExchangeInFlight = false;
+            }
           }
+
+          // STEP B: Fallback if implicit hash tokens (#access_token=...) are returned
+          if (window.location.hash.includes('access_token=')) {
+            try {
+              const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+              const accessToken = hashParams.get('access_token');
+              const refreshToken = hashParams.get('refresh_token');
+              if (accessToken && refreshToken && typeof supabaseClient.auth.setSession === 'function') {
+                const { data: setData, error: setErr } = await supabaseClient.auth.setSession({
+                  access_token: accessToken,
+                  refresh_token: refreshToken
+                });
+                if (setErr) {
+                  showAuthErrorInModal(setErr, 'Could not restore sign-in session from redirect.');
+                  updateLoggedOutUI();
+                  return supabaseClient;
+                }
+                if (setData?.session) {
+                  cleanOAuthParamsFromUrl();
+                  await applyAuthenticatedSession(setData.session, true);
+                  return supabaseClient;
+                }
+              }
+            } catch (hashErr) {
+              showAuthErrorInModal(hashErr, 'Could not process redirect tokens.');
+            }
+          }
+
+          // STEP C: Normal page load / reload — restore persisted session from storage
+          const { data: sessData, error: sessErr } = await supabaseClient.auth.getSession();
+          if (sessErr) {
+            console.warn('getSession error:', sessErr.message || sessErr);
+            if (hasOAuthReturn) {
+              showAuthErrorInModal(sessErr, 'Could not read your sign-in session.');
+            }
+            updateLoggedOutUI();
+            return supabaseClient;
+          }
+
+          if (sessData?.session?.user && sessData?.session?.access_token) {
+            await applyAuthenticatedSession(sessData.session, false);
+          } else if (!window.__wsPkceExchangeInFlight) {
+            updateLoggedOutUI();
+          }
+
           return supabaseClient;
         } catch (e) {
-          console.warn('Supabase client init notice:', e.message);
+          console.warn('Supabase client init notice:', e?.message || e);
+          if (hasOAuthReturn) {
+            showAuthErrorInModal(e, 'Authentication initialization failed.');
+          }
           return null;
         } finally {
           if (!supabaseClient) {
@@ -9162,13 +9311,47 @@
 
     function updateLoggedInUI(user, serverVerifiedAdmin = false) {
       const email = user?.email || 'User';
-      localStorage.setItem('dh_user_email', email);
+      const rawName =
+        user?.user_metadata?.full_name ||
+        user?.user_metadata?.name ||
+        user?.fullName ||
+        (email.includes('@') ? email.split('@')[0] : 'Account');
+      const displayName = String(rawName || 'Account').trim();
+      const firstName = displayName.split(/\s+/)[0] || displayName;
+      const rawAvatar =
+        user?.user_metadata?.avatar_url ||
+        user?.user_metadata?.picture ||
+        user?.avatarUrl ||
+        '';
+      const safeAvatarUrl = /^https:\/\//i.test(String(rawAvatar || '').trim()) ? String(rawAvatar).trim() : '';
+
+      try { localStorage.setItem('dh_user_email', email); } catch (e) {}
       if ($('dashUserEmail')) $('dashUserEmail').textContent = email;
       if ($('authUserPill')) $('authUserPill').style.display = 'flex';
       if ($('navLoginBtn')) $('navLoginBtn').style.display = 'none';
+      if ($('headerUserName')) $('headerUserName').textContent = firstName;
 
-      // Strictly hide admin controls unless verified by backend
-      const showAdmin = Boolean(serverVerifiedAdmin);
+      const avatarImg = $('headerUserAvatar');
+      const avatarInitial = $('headerUserInitial');
+      if (avatarImg && avatarInitial) {
+        if (safeAvatarUrl) {
+          avatarImg.src = safeAvatarUrl;
+          avatarImg.alt = firstName;
+          avatarImg.style.display = 'inline-block';
+          avatarInitial.style.display = 'none';
+          avatarImg.onerror = () => {
+            avatarImg.style.display = 'none';
+            avatarInitial.style.display = 'inline-flex';
+          };
+        } else {
+          avatarImg.style.display = 'none';
+          avatarInitial.textContent = (firstName[0] || 'U').toUpperCase();
+          avatarInitial.style.display = 'inline-flex';
+        }
+      }
+
+      // Strictly hide admin controls unless verified by backend (isAdmin: true)
+      const showAdmin = serverVerifiedAdmin === true;
       window.userIsVerifiedOwner = showAdmin;
       if ($('navAdminLink')) $('navAdminLink').style.display = showAdmin ? 'inline-block' : 'none';
       if ($('mobileAdminLink')) $('mobileAdminLink').style.display = showAdmin ? 'block' : 'none';
@@ -9181,14 +9364,25 @@
       window.userIsVerifiedOwner = false;
       window.userFreeTrialUsed = false;
       window.userFreePreviewAvailable = true;
-      localStorage.removeItem('dh_user_email');
-      localStorage.removeItem('dh_user_credits');
-      localStorage.removeItem('dh_has_subscription');
-      localStorage.removeItem('dh_user_plan');
-      localStorage.removeItem('dh_payment_pending');
+      try {
+        localStorage.removeItem('dh_user_email');
+        localStorage.removeItem('dh_user_credits');
+        localStorage.removeItem('dh_has_subscription');
+        localStorage.removeItem('dh_user_plan');
+        localStorage.removeItem('dh_payment_pending');
+      } catch (e) {}
       if ($('dashUserEmail')) $('dashUserEmail').textContent = 'Guest User';
       if ($('authUserPill')) $('authUserPill').style.display = 'none';
       if ($('navLoginBtn')) $('navLoginBtn').style.display = 'inline-flex';
+      if ($('headerUserAvatar')) {
+        $('headerUserAvatar').removeAttribute('src');
+        $('headerUserAvatar').style.display = 'none';
+      }
+      if ($('headerUserInitial')) {
+        $('headerUserInitial').textContent = 'U';
+        $('headerUserInitial').style.display = 'inline-flex';
+      }
+      if ($('headerUserName')) $('headerUserName').textContent = 'Account';
       if ($('navAdminLink')) $('navAdminLink').style.display = 'none';
       if ($('mobileAdminLink')) $('mobileAdminLink').style.display = 'none';
       if ($('footerAdminLink')) $('footerAdminLink').style.display = 'none';
@@ -9212,15 +9406,16 @@
         });
 
         if (res.status === 401) {
-          // Session expired or invalid — reset UI cleanly
+          // Session expired or invalid — surface clean non-secret message and reset UI
           updateLoggedOutUI();
+          showAuthErrorInModal({ code: 'SESSION_EXPIRED', status: 401, message: 'Your session expired or could not be verified. Please sign in again.' });
           return;
         }
 
         if (res.ok) {
           const data = await res.json();
           if (data.user) {
-            updateLoggedInUI(window.supabaseUser || data.user, Boolean(data.user.isAdmin));
+            updateLoggedInUI(window.supabaseUser || data.user, data.user.isAdmin === true);
           }
 
           if (data.trial) {
@@ -9457,6 +9652,15 @@
 
       if (!supabaseClient) {
         setLoginMessage('Sign-in service is temporarily unavailable. Please refresh the page and try again.');
+        return;
+      }
+
+      // Verify browser storage works before PKCE redirect so code_verifier is preserved on return
+      try {
+        window.localStorage.setItem('__ws_pkce_probe', '1');
+        window.localStorage.removeItem('__ws_pkce_probe');
+      } catch (storageErr) {
+        setLoginMessage('[STORAGE_BLOCKED] Browser storage is disabled. Please enable cookies/site data to sign in with Google.');
         return;
       }
 
@@ -12309,41 +12513,57 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
     }
 
     async function fetchUserSubscriptionStatus() {
-      try {
-        const userId = (window.supabaseUser && window.supabaseUser.id) || 'guest_user';
-        const res = await fetch(`/api/user/subscription-status?userId=${encodeURIComponent(userId)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if ($('subCurrentTierText')) {
-            $('subCurrentTierText').textContent = data.planName || (data.isPro ? 'DESIGNHUB GLOBAL PRO' : 'Free Starter');
+      if (window.__wsSubStatusPromise) return window.__wsSubStatusPromise;
+
+      window.__wsSubStatusPromise = (async () => {
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (window.supabaseToken) {
+            headers['Authorization'] = `Bearer ${window.supabaseToken}`;
           }
-          if ($('subTextQuotaText')) {
-            const used = data.usage?.textRequests?.used || 0;
-            const limit = data.usage?.textRequests?.limit || 200;
-            $('subTextQuotaText').textContent = `${used} / ${limit} used`;
-          }
-          if ($('subImageQuotaText')) {
-            const used = data.usage?.imageRequests?.used || 0;
-            const limit = data.usage?.imageRequests?.limit || 50;
-            $('subImageQuotaText').textContent = `${used} / ${limit} used`;
-          }
-          if ($('subRenewalText')) {
-            if (data.isPro && data.renewalDate) {
-              const ren = new Date(data.renewalDate).toLocaleDateString();
-              $('subRenewalText').textContent = `Active (Renews ${ren})`;
-              $('subRenewalText').style.color = '#34D399';
-            } else {
-              $('subRenewalText').textContent = 'Inactive (Subscribe to activate)';
-              $('subRenewalText').style.color = 'var(--gold)';
+          const res = await fetch('/api/user/subscription-status', {
+            headers,
+            cache: 'no-store'
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.authenticated === true && window.supabaseUser) {
+              updateLoggedInUI(window.supabaseUser, data.isAdmin === true);
+            }
+            if ($('subCurrentTierText')) {
+              $('subCurrentTierText').textContent = data.planName || (data.isPro ? 'DESIGNHUB GLOBAL PRO' : 'Free Starter');
+            }
+            if ($('subTextQuotaText')) {
+              const used = data.usage?.textRequests?.used || 0;
+              const limit = data.usage?.textRequests?.limit || 200;
+              $('subTextQuotaText').textContent = `${used} / ${limit} used`;
+            }
+            if ($('subImageQuotaText')) {
+              const used = data.usage?.imageRequests?.used || 0;
+              const limit = data.usage?.imageRequests?.limit || 50;
+              $('subImageQuotaText').textContent = `${used} / ${limit} used`;
+            }
+            if ($('subRenewalText')) {
+              if (data.isPro && data.renewalDate) {
+                const ren = new Date(data.renewalDate).toLocaleDateString();
+                $('subRenewalText').textContent = `Active (Renews ${ren})`;
+                $('subRenewalText').style.color = '#34D399';
+              } else {
+                $('subRenewalText').textContent = 'Inactive (Subscribe to activate)';
+                $('subRenewalText').style.color = 'var(--gold)';
+              }
+            }
+            if ($('userPlanText')) {
+              $('userPlanText').textContent = data.isPro ? 'Subscriber Active' : 'Starter Trial (Subscribe to Upgrade)';
             }
           }
-          if ($('userPlanText')) {
-            $('userPlanText').textContent = data.isPro ? 'Subscriber Active' : 'Starter Trial (Subscribe to Upgrade)';
-          }
+        } catch (err) {
+          console.warn('Subscription status check error:', err);
+        } finally {
+          window.__wsSubStatusPromise = null;
         }
-      } catch (err) {
-        console.warn('Subscription status check error:', err);
-      }
+      })();
+      return window.__wsSubStatusPromise;
     }
 
     // Official alias to DESIGNHUB GLOBAL Razorpay checkout flow
