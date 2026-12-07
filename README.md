@@ -1,6 +1,6 @@
 # DESIGNHUB GLOBAL — Production Launch & Deployment Guide v2
 > **Official Brand:** DESIGNHUB GLOBAL  
-> **Tagline:** Create. Edit. Design. Convert. Download.  
+> **Tagline:** Create. Edit. Design. Convert. Download
 > **Headline:** A New Global Standard for Simple Design & File Work.  
 > **Live Domain:** [https://www.wearstay.com](https://www.wearstay.com)  
 > **Owner & Admin Email:** `ledsignadil@gmail.com`  
