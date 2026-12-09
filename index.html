@@ -3684,7 +3684,7 @@
             </div>
 
             <!-- Live AI / Uploaded Design Image -->
-            <img id="wsTouchBaseImage" src="" alt="AI-Generated Design Preview" style="display:none;" crossorigin="anonymous" oncontextmenu="return false;">
+            <img id="wsTouchBaseImage" src="" alt="AI-Generated Design Preview" style="display:none;" crossorigin="anonymous" draggable="false" oncontextmenu="return false;">
 
             <!-- Watermark Overlay for 1 Free Preview -->
             <div id="wsTrialWatermarkLayer" style="display:none; position:absolute; inset:0; pointer-events:none; user-select:none; align-items:center; justify-content:center; flex-direction:column; overflow:hidden; z-index:4;">
@@ -12159,6 +12159,66 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
     }
     window.reloadPreviewHistoryItem = reloadPreviewHistoryItem;
 
+    function bakeWatermarkOnTrialImage(dataUrl, onReady) {
+      try {
+        if (!dataUrl || typeof document === 'undefined') {
+          onReady(dataUrl);
+          return;
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const w = img.naturalWidth || img.width || 1024;
+            const h = img.naturalHeight || img.height || 768;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { onReady(dataUrl); return; }
+            ctx.drawImage(img, 0, 0, w, h);
+
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(-24 * Math.PI / 180);
+            const fontSize = Math.max(20, Math.round(Math.min(w, h) * 0.055));
+            ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const stepX = Math.max(260, Math.round(w * 0.52));
+            const stepY = Math.max(130, Math.round(h * 0.28));
+            for (let y = -h; y <= h; y += stepY) {
+              for (let x = -w; x <= w; x += stepX) {
+                ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.08));
+                ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+                ctx.strokeText('WEARSTAY FREE PREVIEW', x, y);
+                ctx.fillStyle = 'rgba(255,255,255,0.34)';
+                ctx.fillText('WEARSTAY FREE PREVIEW', x, y);
+              }
+            }
+            ctx.restore();
+
+            const badgeH = Math.max(28, Math.round(h * 0.05));
+            ctx.fillStyle = 'rgba(10,10,13,0.78)';
+            ctx.fillRect(0, h - badgeH, w, badgeH);
+            ctx.fillStyle = '#F5C542';
+            ctx.font = `700 ${Math.max(12, Math.round(badgeH * 0.45))}px system-ui, -apple-system, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('WEARSTAY.COM · WATERMARKED FREE PREVIEW · UPGRADE FOR CLEAN EXPORT', w / 2, h - badgeH / 2);
+
+            onReady(canvas.toDataURL('image/png'));
+          } catch {
+            onReady(dataUrl);
+          }
+        };
+        img.onerror = () => onReady(dataUrl);
+        img.src = dataUrl;
+      } catch {
+        onReady(dataUrl);
+      }
+    }
+
     function loadImageIntoTouchPreview(opts) {
       const {
         imageUrl,
@@ -12197,16 +12257,35 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
       const safetyBox = $('wsBuildingSafetyNotice');
       const safetyText = $('wsBuildingSafetyText');
 
+      const isArchPrompt = Boolean(isArchitectural) || /\b(building|architecture|architectural|floor\s*plan|house\s*plan|elevation|blueprint|villa|home\s*design|naksha|plot\s*plan|2bhk|3bhk|4bhk|duplex|interior|exterior)\b/i.test(prompt + ' ' + category);
+
+      let historyEntry = null;
+      if (!skipHistoryPush) {
+        historyEntry = { imageUrl, title, prompt, category, isTrial, isArchitectural: isArchPrompt, safetyDisclaimer };
+        window.wsPreviewState.history.unshift(historyEntry);
+        window.wsPreviewState.history = window.wsPreviewState.history.slice(0, 8);
+      }
+
       if (emptyState) emptyState.style.display = 'none';
       if (imgEl) {
         imgEl.onload = () => renderTouchTextLayers();
-        imgEl.src = imageUrl;
-        imgEl.style.display = 'block';
+        if (isTrial && !skipHistoryPush) {
+          bakeWatermarkOnTrialImage(imageUrl, (watermarkedUrl) => {
+            const finalUrl = watermarkedUrl || imageUrl;
+            window.wsPreviewState.imageUrl = finalUrl;
+            if (historyEntry) historyEntry.imageUrl = finalUrl;
+            imgEl.src = finalUrl;
+            imgEl.style.display = 'block';
+            renderSessionHistoryStrip();
+          });
+        } else {
+          imgEl.src = imageUrl;
+          imgEl.style.display = 'block';
+        }
       }
       if (wmLayer) wmLayer.style.display = isTrial ? 'flex' : 'none';
 
       // Building / Floor-Plan Safety Notice (mandatory on architecture / floor plans / building designs)
-      const isArchPrompt = Boolean(isArchitectural) || /\b(building|architecture|architectural|floor\s*plan|house\s*plan|elevation|blueprint|villa|home\s*design|naksha|plot\s*plan|2bhk|3bhk|4bhk|duplex|interior|exterior)\b/i.test(prompt + ' ' + category);
       if (safetyBox) {
         safetyBox.style.display = isArchPrompt ? 'block' : 'none';
         if (isArchPrompt && safetyText && safetyDisclaimer) {
@@ -12244,10 +12323,6 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
         }
       }
 
-      if (!skipHistoryPush) {
-        window.wsPreviewState.history.unshift({ imageUrl, title, prompt, category, isTrial, isArchitectural: isArchPrompt, safetyDisclaimer });
-        window.wsPreviewState.history = window.wsPreviewState.history.slice(0, 8);
-      }
       renderSessionHistoryStrip();
       renderTouchTextLayers();
     }

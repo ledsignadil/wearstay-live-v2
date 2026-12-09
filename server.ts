@@ -23,10 +23,171 @@ const app = express();
 // GOOGLE GEMINI AI SDK CLIENT (Strictly Server-Side — Never Exposed to Browser)
 const GEMINI_TEXT_MODEL = 'gemini-4-hydrogen';
 const GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
-const GEMINI_HD_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+const GEMINI_HD_IMAGE_MODEL = 'gemini-nano-banana-3';
 const ESTIMATED_IMAGE_COST_INR = 3.5; // Conservative real per-image API cost in INR
 const ESTIMATED_HD_IMAGE_COST_INR = 7.0;
 const ESTIMATED_TEXT_COST_INR = 0.25;
+
+// Live Gemini Model List API verification cache (no guessing; failing models evicted)
+interface VerifiedImageModel {
+  id: string;
+  displayName: string;
+  method: 'generateContent' | 'generateImages';
+  supportsImageSize2K: boolean;
+  supportedActions: string[];
+}
+
+interface ModelVerificationSnapshot {
+  verifiedAt: number;
+  verifiedViaApi: boolean;
+  models: VerifiedImageModel[];
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+const MODEL_LIST_CACHE_TTL_MS = 15 * 60 * 1000;
+const FAILED_MODEL_TTL_MS = 30 * 60 * 1000;
+let cachedImageModelSnapshot: ModelVerificationSnapshot | null = null;
+const failedImageModelUntil = new Map<string, number>();
+
+const DEPRECATED_MODEL_REGEX = /^(gemini-1\.5|gemini-2\.0|gemini-pro\b|gemini-1\.0)/i;
+const IMAGE_SIZE_2K_MODELS = new Set(['gemini-nano-banana-3', 'gemini-3-pro-image']);
+
+const STANDARD_IMAGE_PRIORITY = [
+  'gemini-3.1-flash-lite-image',
+  'gemini-2.5-flash-image',
+  'gemini-2.5-flash-image-preview',
+  'gemini-3-pro-image',
+  'gemini-nano-banana-3',
+  'imagen-4.0-fast-generate-001',
+  'imagen-4.0-generate-001',
+  'imagen-3.0-generate-002',
+];
+
+const HD_IMAGE_PRIORITY = [
+  'gemini-nano-banana-3',
+  'gemini-3-pro-image',
+  'gemini-3.1-flash-lite-image',
+  'gemini-2.5-flash-image',
+  'gemini-2.5-flash-image-preview',
+  'imagen-4.0-ultra-generate-001',
+  'imagen-4.0-generate-001',
+  'imagen-3.0-generate-002',
+];
+
+function isModelMarkedFailed(modelId: string): boolean {
+  const until = failedImageModelUntil.get(modelId);
+  if (!until) return false;
+  if (Date.now() > until) {
+    failedImageModelUntil.delete(modelId);
+    return false;
+  }
+  return true;
+}
+
+function markImageModelFailed(modelId: string) {
+  failedImageModelUntil.set(modelId, Date.now() + FAILED_MODEL_TTL_MS);
+}
+
+function rankImageModels(models: VerifiedImageModel[], wantsHd: boolean, hasReferenceImage: boolean): VerifiedImageModel[] {
+  const priority = wantsHd ? HD_IMAGE_PRIORITY : STANDARD_IMAGE_PRIORITY;
+  const active = models.filter(m => !isModelMarkedFailed(m.id));
+  // Reference-image editing requires native multimodal generateContent models (not text-only Imagen predict)
+  const compatible = hasReferenceImage ? active.filter(m => m.method === 'generateContent') : active;
+  return [...compatible].sort((a, b) => {
+    const idxA = priority.indexOf(a.id);
+    const idxB = priority.indexOf(b.id);
+    const scoreA = idxA === -1 ? (a.method === 'generateContent' ? 50 : 90) : idxA;
+    const scoreB = idxB === -1 ? (b.method === 'generateContent' ? 50 : 90) : idxB;
+    return scoreA - scoreB;
+  });
+}
+
+async function discoverVerifiedImageModels(ai: GoogleGenAI, forceRefresh = false): Promise<ModelVerificationSnapshot> {
+  if (
+    !forceRefresh &&
+    cachedImageModelSnapshot &&
+    Date.now() - cachedImageModelSnapshot.verifiedAt < MODEL_LIST_CACHE_TTL_MS
+  ) {
+    return cachedImageModelSnapshot;
+  }
+
+  try {
+    const pager = await ai.models.list({ config: { pageSize: 100 } });
+    const discovered: VerifiedImageModel[] = [];
+    const seen = new Set<string>();
+
+    for await (const raw of pager) {
+      const rawName = String(raw?.name || '').trim();
+      const id = rawName.replace(/^models\//i, '').trim();
+      if (!id || seen.has(id) || DEPRECATED_MODEL_REGEX.test(id)) continue;
+
+      const actions: string[] = Array.isArray((raw as any)?.supportedActions)
+        ? (raw as any).supportedActions.map((a: any) => String(a))
+        : Array.isArray((raw as any)?.supportedGenerationMethods)
+          ? (raw as any).supportedGenerationMethods.map((a: any) => String(a))
+          : [];
+      const displayName = String(raw?.displayName || id);
+      const lowerId = id.toLowerCase();
+
+      const supportsGenerateContent = actions.length === 0 || actions.some(a => /generateContent/i.test(a));
+      const supportsPredict = actions.some(a => /predict/i.test(a));
+
+      // Native Gemini image generation models (gemini-*-image*, nano-banana)
+      if ((/gemini.*image|nano-banana/i.test(lowerId)) && supportsGenerateContent) {
+        seen.add(id);
+        discovered.push({
+          id,
+          displayName,
+          method: 'generateContent',
+          supportsImageSize2K: IMAGE_SIZE_2K_MODELS.has(id),
+          supportedActions: actions,
+        });
+        continue;
+      }
+
+      // Dedicated Imagen models (text-to-image via generateImages / predict)
+      if (/^imagen-/i.test(lowerId) && (supportsPredict || actions.length === 0)) {
+        seen.add(id);
+        discovered.push({
+          id,
+          displayName,
+          method: 'generateImages',
+          supportsImageSize2K: false,
+          supportedActions: actions,
+        });
+      }
+    }
+
+    const snapshot: ModelVerificationSnapshot = {
+      verifiedAt: Date.now(),
+      verifiedViaApi: true,
+      models: discovered,
+      errorCode: discovered.length === 0 ? 'NO_IMAGE_MODELS_IN_ACCOUNT' : null,
+      errorMessage: discovered.length === 0
+        ? 'Gemini Model List API returned no image-generation models for this API key.'
+        : null,
+    };
+    cachedImageModelSnapshot = snapshot;
+    return snapshot;
+  } catch (err: any) {
+    const rawMsg = String(err?.message || 'Could not query Gemini Model List API');
+    const isAuthErr = rawMsg.includes('401') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('UNAUTHENTICATED') || rawMsg.includes('PERMISSION_DENIED');
+    const isQuotaErr = rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
+    const snapshot: ModelVerificationSnapshot = {
+      verifiedAt: Date.now(),
+      verifiedViaApi: false,
+      models: [],
+      errorCode: isAuthErr ? 'UPSTREAM_AUTH' : (isQuotaErr ? 'UPSTREAM_QUOTA' : 'MODEL_LIST_FAILED'),
+      errorMessage: isAuthErr
+        ? 'Server GEMINI_API_KEY was rejected by Google Model List API (401/403). Check the key and billing in Vercel Environment Variables.'
+        : isQuotaErr
+          ? 'Gemini API quota exceeded while verifying models (429).'
+          : 'Failed to verify available image models from Gemini Model List API.',
+    };
+    return snapshot;
+  }
+}
 
 const BUILDING_PLAN_SAFETY_DISCLAIMER =
   'Conceptual AI Draft Only — Not a Certified Construction Drawing. All dimensions, structural loads, fire safety, local building codes, electrical/plumbing layouts, and engineering calculations must be reviewed and approved by a qualified local licensed architect or civil engineer before any construction.';
@@ -180,6 +341,63 @@ function checkAiRateLimit(userKey: string, maxPerMinute: number = 6): boolean {
   return true;
 }
 
+// Durable daily budget calculation across Vercel serverless cold starts (reads today's succeeded ai_usage_logs)
+async function getAuthoritativeDailySpendInr(): Promise<{ totalInr: number; trialInr: number }> {
+  checkAndResetDailyAiSpend();
+  let totalInr = aiDailyEstimatedSpendInr;
+  let trialInr = aiDailyTrialSpendInr;
+
+  if (supabaseAdmin) {
+    try {
+      const todayStartIso = `${aiDailySpendDate}T00:00:00.000Z`;
+      const { data: rows, error } = await supabaseAdmin
+        .from('ai_usage_logs')
+        .select('estimated_cost_inr, mode, status')
+        .gte('created_at', todayStartIso)
+        .eq('status', 'succeeded')
+        .limit(2000);
+
+      if (!error && Array.isArray(rows)) {
+        let dbTotal = 0;
+        let dbTrial = 0;
+        for (const r of rows) {
+          const cost = Number((r as any).estimated_cost_inr || 0);
+          if (Number.isFinite(cost) && cost > 0) {
+            dbTotal += cost;
+            if ((r as any).mode === 'free_trial_preview') {
+              dbTrial += cost;
+            }
+          }
+        }
+        totalInr = Math.max(totalInr, Number(dbTotal.toFixed(2)));
+        trialInr = Math.max(trialInr, Number(dbTrial.toFixed(2)));
+        aiDailyEstimatedSpendInr = totalInr;
+        aiDailyTrialSpendInr = trialInr;
+      }
+    } catch (e: any) {
+      console.warn('[Daily AI budget DB read notice]:', e?.message || e);
+    }
+  }
+
+  return { totalInr, trialInr };
+}
+
+async function hasCompletedFreeTrialInDb(userId: string): Promise<boolean> {
+  if (!supabaseAdmin || !userId || userId.startsWith('guest')) return false;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('ai_usage_logs')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('mode', 'free_trial_preview')
+      .eq('status', 'succeeded')
+      .limit(1);
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function recordAiUsageLog(entry: Omit<AiUsageLogEntry, 'id' | 'timestamp'>) {
   const fullEntry: AiUsageLogEntry = {
     ...entry,
@@ -191,7 +409,8 @@ async function recordAiUsageLog(entry: Omit<AiUsageLogEntry, 'id' | 'timestamp'>
 
   if (supabaseAdmin && entry.userId && !entry.userId.startsWith('guest')) {
     try {
-      await supabaseAdmin.from('ai_usage_logs').insert({
+      // Strictly non-secret metadata only — NEVER logs user prompt text or API keys
+      const { error } = await supabaseAdmin.from('ai_usage_logs').insert({
         user_id: entry.userId,
         user_email: entry.userEmail,
         category: entry.category,
@@ -203,8 +422,24 @@ async function recordAiUsageLog(entry: Omit<AiUsageLogEntry, 'id' | 'timestamp'>
         is_architectural: entry.isArchitectural,
         error_code: entry.errorCode || null,
       });
-    } catch {
-      // Non-fatal if ai_usage_logs table hasn't been created yet
+
+      if (error) {
+        // Minimal fallback if an older live table only has the core required columns
+        const fallback = await supabaseAdmin.from('ai_usage_logs').insert({
+          user_id: entry.userId,
+          user_email: entry.userEmail,
+          category: entry.category,
+          model: entry.model,
+          status: entry.status,
+          credits_deducted: entry.creditsDeducted,
+          estimated_cost_inr: entry.estimatedCostInr,
+        });
+        if (fallback.error) {
+          console.warn('[ai_usage_logs insert notice]:', fallback.error.message);
+        }
+      }
+    } catch (e: any) {
+      console.warn('[ai_usage_logs insert error]:', e?.message || e);
     }
   }
 }
@@ -689,12 +924,23 @@ app.get('/api/integrations/status', async (_req: Request, res: Response) => {
 // -------------------------------------------------------------
 // SAFE AI DIAGNOSTICS ENDPOINT (No secret values printed)
 // -------------------------------------------------------------
-app.get('/api/ai/diagnostics', (_req: Request, res: Response) => {
-  checkAndResetDailyAiSpend();
+app.get('/api/ai/diagnostics', async (req: Request, res: Response) => {
+  const dailySpend = await getAuthoritativeDailySpendInr();
   const geminiApiKey = resolveGeminiKey();
   const isPresent = Boolean(geminiApiKey);
-  const dailyCapReached = aiDailyEstimatedSpendInr >= aiDailySpendingCapInr;
-  const trialCapReached = aiDailyTrialSpendInr >= aiDailyTrialCapInr;
+  const dailyCapReached = dailySpend.totalInr >= aiDailySpendingCapInr;
+  const trialCapReached = dailySpend.trialInr >= aiDailyTrialCapInr;
+
+  let verifiedSnapshot: ModelVerificationSnapshot | null = cachedImageModelSnapshot;
+  if (isPresent && (req.query.verify === '1' || req.query.refresh === '1')) {
+    const client = getGeminiClient();
+    if (client) {
+      verifiedSnapshot = await discoverVerifiedImageModels(client, req.query.refresh === '1');
+    }
+  }
+
+  const rankedStandard = verifiedSnapshot ? rankImageModels(verifiedSnapshot.models, false, false) : [];
+  const rankedHd = verifiedSnapshot ? rankImageModels(verifiedSnapshot.models, true, false) : [];
 
   res.json({
     success: true,
@@ -705,22 +951,26 @@ app.get('/api/ai/diagnostics', (_req: Request, res: Response) => {
       keyPresent: isPresent,
       serverSideEnforced: true,
       spendingGuardrailsActive: true,
+      modelListVerified: Boolean(verifiedSnapshot?.verifiedViaApi),
+      modelVerificationError: verifiedSnapshot?.errorCode || null,
     },
     controls: {
       date: aiDailySpendDate,
       killSwitchEngaged: aiEmergencyKillSwitch,
       dailySpendingCapInr: aiDailySpendingCapInr,
-      dailyEstimatedSpendInr: Number(aiDailyEstimatedSpendInr.toFixed(2)),
-      budgetRemainingInr: Number(Math.max(0, aiDailySpendingCapInr - aiDailyEstimatedSpendInr).toFixed(2)),
+      dailyEstimatedSpendInr: Number(dailySpend.totalInr.toFixed(2)),
+      budgetRemainingInr: Number(Math.max(0, aiDailySpendingCapInr - dailySpend.totalInr).toFixed(2)),
       dailyCapPaused: dailyCapReached,
       dailyTrialCapInr: aiDailyTrialCapInr,
-      dailyTrialSpendInr: Number(aiDailyTrialSpendInr.toFixed(2)),
+      dailyTrialSpendInr: Number(dailySpend.trialInr.toFixed(2)),
       trialBudgetPaused: trialCapReached,
     },
     models: {
       textAssistant: GEMINI_TEXT_MODEL,
-      imageGeneration: GEMINI_IMAGE_MODEL,
-      hdImageGeneration: GEMINI_HD_IMAGE_MODEL,
+      imageGeneration: rankedStandard[0]?.id || GEMINI_IMAGE_MODEL,
+      hdImageGeneration: rankedHd[0]?.id || GEMINI_HD_IMAGE_MODEL,
+      verifiedImageModels: verifiedSnapshot?.models.map(m => ({ id: m.id, method: m.method })) || [],
+      skippedFailedModels: Array.from(failedImageModelUntil.keys()).filter(isModelMarkedFailed),
     },
     trialPolicy: {
       freePreviewsPerVerifiedGoogleAccount: 1,
@@ -735,9 +985,41 @@ app.get('/api/ai/diagnostics', (_req: Request, res: Response) => {
       standardExportJpgPng: 5,
       ultraHd4kExportJpgPng: 10,
       printPdfExport: 15,
-      vectorSvgExport: 'Coming Soon (real vector paths only)',
+      vectorSvgExport: 15,
       corelCdrExport: 'Coming Soon',
     },
+  });
+});
+
+// Live Model List API Verification Route (queries Google Gemini models.list with server GEMINI_API_KEY; zero secrets returned)
+app.get('/api/ai/models', async (req: Request, res: Response) => {
+  const client = getGeminiClient();
+  if (!client) {
+    return res.status(503).json({
+      success: false,
+      keyConfigured: false,
+      verifiedViaModelListApi: false,
+      errorCode: 'GEMINI_KEY_MISSING',
+      errorMessage: 'GEMINI_API_KEY is not configured in server environment variables.',
+      verifiedImageModels: [],
+    });
+  }
+
+  const snapshot = await discoverVerifiedImageModels(client, req.query.refresh === '1');
+  const standardList = rankImageModels(snapshot.models, false, false);
+  const hdList = rankImageModels(snapshot.models, true, false);
+
+  return res.status(snapshot.verifiedViaApi ? 200 : 502).json({
+    success: snapshot.verifiedViaApi && snapshot.models.length > 0,
+    keyConfigured: true,
+    verifiedViaModelListApi: snapshot.verifiedViaApi,
+    verifiedAt: new Date(snapshot.verifiedAt).toISOString(),
+    errorCode: snapshot.errorCode,
+    errorMessage: snapshot.errorMessage,
+    selectedStandardModel: standardList[0]?.id || null,
+    selectedHdModel: hdList[0]?.id || null,
+    verifiedImageModels: snapshot.models,
+    skippedFailedModels: Array.from(failedImageModelUntil.keys()).filter(isModelMarkedFailed),
   });
 });
 
@@ -2793,7 +3075,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     concurrencyAcquired = true;
     try {
 
-    // 4. ENFORCE EMERGENCY KILL SWITCH & GLOBAL DAILY API SPEND CAP AUTO-PAUSE
+    // 4. ENFORCE EMERGENCY KILL SWITCH & DURABLE DAILY API SPEND CAP (DB-backed across cold starts)
     if (aiEmergencyKillSwitch) {
       await recordAiUsageLog({
         userId: resolvedUserId,
@@ -2816,7 +3098,8 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       });
     }
 
-    if (aiDailyEstimatedSpendInr >= aiDailySpendingCapInr) {
+    const dailySpend = await getAuthoritativeDailySpendInr();
+    if (dailySpend.totalInr >= aiDailySpendingCapInr) {
       await recordAiUsageLog({
         userId: resolvedUserId,
         userEmail: resolvedEmail,
@@ -2838,21 +3121,35 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       });
     }
 
-    // 5. RESOLVE USER ACCOUNT STATE, SUBSCRIPTION, CREDITS & 1 FREE PREVIEW ELIGIBILITY
+    // 5. RESOLVE USER ACCOUNT STATE, SUBSCRIPTION EXPIRY, user_credits & 1 FREE PREVIEW ELIGIBILITY
     const userState = getOrCreateUserState(resolvedUserId, resolvedEmail);
-    const dbSync = await ensureSupabaseUserRecords(authUser);
+    const [dbSync, completedTrialLog] = await Promise.all([
+      ensureSupabaseUserRecords(authUser),
+      hasCompletedFreeTrialInDb(resolvedUserId),
+    ]);
 
     if (dbSync.dbCredits !== null) {
       (userState as any).credits = dbSync.dbCredits;
     }
-    if (dbSync.activeSubscription && dbSync.activeSubscription.status === 'active') {
-      userState.status = 'active';
-      userState.plan = 'pro';
-      (userState as any).activePlan = dbSync.activeSubscription.plan || dbSync.activeSubscription.plan_name || 'standard';
+    if (dbSync.activeSubscription) {
+      const subRow = dbSync.activeSubscription;
+      const subPlan = String(subRow.plan || subRow.plan_name || 'free').trim().toLowerCase();
+      const subExpires = subRow.expires_at || subRow.current_period_end || null;
+      const isExpired = Boolean(subExpires && !Number.isNaN(Date.parse(subExpires)) && Date.parse(subExpires) < Date.now());
+      if (subRow.status === 'active' && !isExpired && subPlan !== 'free') {
+        userState.status = 'active';
+        userState.plan = 'pro';
+        (userState as any).activePlan = subPlan;
+      } else {
+        userState.status = isExpired ? 'expired' : 'trial';
+        userState.plan = 'free';
+        (userState as any).activePlan = 'free';
+      }
     }
 
     const freeTrialAlreadyUsed = Boolean(
       (dbSync.syncedToDb && dbSync.freeTrialUsed) ||
+      completedTrialLog ||
       freeTrialClaimedUsers.has(resolvedUserId) ||
       freeTrialClaimedUsers.has(resolvedEmail) ||
       (userState as any).freeTrialUsed
@@ -2871,6 +3168,18 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     } else if (!freeTrialAlreadyUsed) {
       generationMode = 'free_trial_preview';
     } else {
+      await recordAiUsageLog({
+        userId: resolvedUserId,
+        userEmail: resolvedEmail,
+        category: cleanCategory,
+        model: wantsHd ? GEMINI_HD_IMAGE_MODEL : GEMINI_IMAGE_MODEL,
+        mode: isPaidSubscriber ? 'paid_generation' : 'free_trial_preview',
+        status: 'blocked_quota',
+        creditsDeducted: 0,
+        estimatedCostInr: 0,
+        isArchitectural: isArchConcept,
+        errorCode: isPaidSubscriber ? 'INSUFFICIENT_CREDITS' : 'TRIAL_ALREADY_USED',
+      });
       return res.status(402).json({
         success: false,
         error: isPaidSubscriber
@@ -2885,7 +3194,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     }
 
     // 6. ENFORCE SEPARATE FREE-TRIAL DAILY BUDGET CAP & PAID PLAN AI RESERVE CAP
-    if (generationMode === 'free_trial_preview' && aiDailyTrialSpendInr >= aiDailyTrialCapInr) {
+    if (generationMode === 'free_trial_preview' && dailySpend.trialInr >= aiDailyTrialCapInr) {
       await recordAiUsageLog({
         userId: resolvedUserId,
         userEmail: resolvedEmail,
@@ -2913,6 +3222,18 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
         const planAiBudget = getPlanAccountingBreakdown(userActivePlan).targetAiReserve30Inr;
         const userSpent = (userState as any).totalEstimatedAiCostInr || 0;
         if (planAiBudget > 0 && userSpent >= planAiBudget) {
+          await recordAiUsageLog({
+            userId: resolvedUserId,
+            userEmail: resolvedEmail,
+            category: cleanCategory,
+            model: wantsHd ? GEMINI_HD_IMAGE_MODEL : GEMINI_IMAGE_MODEL,
+            mode: 'paid_generation',
+            status: 'blocked_budget',
+            creditsDeducted: 0,
+            estimatedCostInr: 0,
+            isArchitectural: isArchConcept,
+            errorCode: 'PLAN_AI_BUDGET_EXHAUSTED',
+          });
           return res.status(402).json({
             success: false,
             error: `Your ${userActivePlan.toUpperCase()} plan's AI reserve limit has been reached. Please renew or upgrade your subscription plan. Zero credits were deducted.`,
@@ -2923,9 +3244,21 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       }
     }
 
-    // 7. INITIALIZE SERVER-SIDE GOOGLE GEMINI CLIENT (No browser keys ever accepted)
+    // 7. INITIALIZE SERVER-SIDE GOOGLE GEMINI CLIENT & VERIFY LIVE IMAGE MODELS VIA MODEL LIST API
     const activeAi = getGeminiClient();
     if (!activeAi) {
+      await recordAiUsageLog({
+        userId: resolvedUserId,
+        userEmail: resolvedEmail,
+        category: cleanCategory,
+        model: GEMINI_IMAGE_MODEL,
+        mode: generationMode,
+        status: 'failed',
+        creditsDeducted: 0,
+        estimatedCostInr: 0,
+        isArchitectural: isArchConcept,
+        errorCode: 'GEMINI_KEY_MISSING',
+      });
       return res.status(503).json({
         success: false,
         error: 'Google Gemini API is not configured on the server. Zero credits or trials were deducted.',
@@ -2935,7 +3268,54 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       });
     }
 
-    // 8. BUILD MULTIMODAL PROMPT FOR ACTIVE GEMINI IMAGE MODEL
+    const verifiedCatalog = await discoverVerifiedImageModels(activeAi, false);
+    if (!verifiedCatalog.verifiedViaApi || verifiedCatalog.models.length === 0) {
+      const code = verifiedCatalog.errorCode || 'NO_VERIFIED_IMAGE_MODELS';
+      await recordAiUsageLog({
+        userId: resolvedUserId,
+        userEmail: resolvedEmail,
+        category: cleanCategory,
+        model: 'model_list_check',
+        mode: generationMode,
+        status: 'failed',
+        creditsDeducted: 0,
+        estimatedCostInr: 0,
+        isArchitectural: isArchConcept,
+        errorCode: code,
+      });
+      return res.status(code === 'UPSTREAM_QUOTA' ? 429 : 502).json({
+        success: false,
+        error: verifiedCatalog.errorMessage || 'No verified Gemini image-generation models are currently available for the server API key. Zero credits or trials were deducted.',
+        code,
+        creditsDeducted: 0,
+        trialRestored: generationMode === 'free_trial_preview',
+      });
+    }
+
+    const candidateModels = rankImageModels(verifiedCatalog.models, wantsHd, Boolean(cleanedBase64));
+    if (candidateModels.length === 0) {
+      await recordAiUsageLog({
+        userId: resolvedUserId,
+        userEmail: resolvedEmail,
+        category: cleanCategory,
+        model: 'no_compatible_model',
+        mode: generationMode,
+        status: 'failed',
+        creditsDeducted: 0,
+        estimatedCostInr: 0,
+        isArchitectural: isArchConcept,
+        errorCode: 'NO_COMPATIBLE_IMAGE_MODEL',
+      });
+      return res.status(503).json({
+        success: false,
+        error: 'No compatible verified image model is currently available. Zero credits or trials were deducted.',
+        code: 'NO_COMPATIBLE_IMAGE_MODEL',
+        creditsDeducted: 0,
+        trialRestored: generationMode === 'free_trial_preview',
+      });
+    }
+
+    // 8. BUILD MULTIMODAL PROMPT & CALL ONLY VERIFIED IMAGE MODELS (EVICTING ANY FAILING MODEL)
     const categoryGuidance: Record<string, string> = {
       signboard: 'photorealistic commercial 3D illuminated acrylic and stainless-steel storefront signboard design, crisp lettering, architectural lighting, clean framing',
       building: 'clean architectural exterior or floor-plan concept visualization, balanced proportions, modern materials, natural lighting, clear presentation',
@@ -2961,65 +3341,80 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
 
     const validAspectRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'];
     const chosenAspect = validAspectRatios.includes(aspectRatio) ? aspectRatio : '4:3';
-    const selectedModel = wantsHd ? GEMINI_HD_IMAGE_MODEL : GEMINI_IMAGE_MODEL;
 
     let resultImageUrl: string | null = null;
     let geminiTextResult = '';
+    let selectedModel = candidateModels[0].id;
+    let lastErrorCode = 'GENERATION_FAILED';
+    let lastHttpStatus = 502;
 
-    try {
-      const response = await activeAi.models.generateContent({
-        model: selectedModel,
-        contents: { parts },
-        config: {
-          imageConfig: {
-            aspectRatio: chosenAspect,
-            ...(selectedModel === GEMINI_HD_IMAGE_MODEL ? { imageSize: '2K' } : {}),
-          },
-        },
-      });
+    for (const candidate of candidateModels.slice(0, 3)) {
+      selectedModel = candidate.id;
+      try {
+        if (candidate.method === 'generateImages') {
+          const imgRes = await activeAi.models.generateImages({
+            model: candidate.id,
+            prompt: finalPrompt,
+            config: {
+              numberOfImages: 1,
+              aspectRatio: chosenAspect,
+              outputMimeType: 'image/png',
+            },
+          });
+          const b64 = imgRes.generatedImages?.[0]?.image?.imageBytes;
+          if (b64) {
+            resultImageUrl = `data:image/png;base64,${b64}`;
+            break;
+          }
+          lastErrorCode = 'NO_IMAGE_RETURNED';
+        } else {
+          const imgCfg: Record<string, any> = { aspectRatio: chosenAspect };
+          if (wantsHd && candidate.supportsImageSize2K) {
+            imgCfg.imageSize = '2K';
+          }
+          const response = await activeAi.models.generateContent({
+            model: candidate.id,
+            contents: { parts },
+            config: { imageConfig: imgCfg },
+          });
 
-      for (const part of response.candidates?.[0]?.content?.parts ?? []) {
-        if (part.inlineData?.data) {
-          const outMime = part.inlineData.mimeType || 'image/png';
-          resultImageUrl = `data:${outMime};base64,${part.inlineData.data}`;
-        } else if (part.text) {
-          geminiTextResult += part.text + ' ';
+          for (const part of response.candidates?.[0]?.content?.parts ?? []) {
+            if ((part as any).thought) continue;
+            if (part.inlineData?.data) {
+              const outMime = part.inlineData.mimeType || 'image/png';
+              resultImageUrl = `data:${outMime};base64,${part.inlineData.data}`;
+            } else if (part.text) {
+              geminiTextResult += part.text + ' ';
+            }
+          }
+          if (resultImageUrl) break;
+          lastErrorCode = 'NO_IMAGE_RETURNED';
         }
+      } catch (apiErr: any) {
+        const rawMsg = String(apiErr?.message || 'Gemini API request failed');
+        const isNotFoundOrUnsupported =
+          rawMsg.includes('404') ||
+          rawMsg.includes('NOT_FOUND') ||
+          rawMsg.includes('not supported for') ||
+          rawMsg.includes('INVALID_ARGUMENT');
+        const isQuotaErr = rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
+        const isAuthErr = rawMsg.includes('401') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED');
+
+        if (isNotFoundOrUnsupported) {
+          // Evict failing/unsupported model so it is never kept or retried blindly
+          markImageModelFailed(candidate.id);
+          lastErrorCode = 'MODEL_UNSUPPORTED';
+          lastHttpStatus = 502;
+          continue;
+        }
+
+        lastErrorCode = isQuotaErr ? 'UPSTREAM_QUOTA' : (isAuthErr ? 'UPSTREAM_AUTH' : 'UPSTREAM_ERROR');
+        lastHttpStatus = isQuotaErr ? 429 : 502;
+        if (isAuthErr || isQuotaErr) break;
       }
-    } catch (apiErr: any) {
-      const rawMsg = String(apiErr?.message || 'Gemini API request failed');
-      const isQuotaErr = rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
-      const isAuthErr = rawMsg.includes('401') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED');
-
-      await recordAiUsageLog({
-        userId: resolvedUserId,
-        userEmail: resolvedEmail,
-        category: cleanCategory,
-        model: selectedModel,
-        mode: generationMode,
-        status: 'failed',
-        creditsDeducted: 0,
-        estimatedCostInr: 0,
-        isArchitectural: isArchConcept,
-        errorCode: isQuotaErr ? 'UPSTREAM_QUOTA' : (isAuthErr ? 'UPSTREAM_AUTH' : 'UPSTREAM_ERROR'),
-      });
-
-      const safeUserMessage = isQuotaErr
-        ? 'The AI image server is temporarily busy (quota limit). Zero credits were deducted and your free trial entitlement remains safe. Please retry shortly.'
-        : isAuthErr
-          ? 'The server Gemini API key needs billing or permission verification in Settings > Secrets. Zero credits were deducted and your free trial entitlement remains safe.'
-          : 'AI design generation could not complete due to a temporary server error. Zero credits were deducted and your free trial entitlement remains safe. Please try again.';
-
-      return res.status(isQuotaErr ? 429 : 502).json({
-        success: false,
-        error: safeUserMessage,
-        code: isQuotaErr ? 'UPSTREAM_QUOTA' : (isAuthErr ? 'UPSTREAM_AUTH' : 'GENERATION_FAILED'),
-        creditsDeducted: 0,
-        trialRestored: generationMode === 'free_trial_preview',
-      });
     }
 
-    // Technical failure check: Gemini succeeded without returning an image -> DO NOT debit trial or credits
+    // Technical failure check: if no verified model produced an image -> DO NOT debit trial or credits
     if (!resultImageUrl) {
       await recordAiUsageLog({
         userId: resolvedUserId,
@@ -3031,13 +3426,21 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
         creditsDeducted: 0,
         estimatedCostInr: 0,
         isArchitectural: isArchConcept,
-        errorCode: 'NO_IMAGE_RETURNED',
+        errorCode: lastErrorCode,
       });
 
-      return res.status(502).json({
+      const safeUserMessage = lastErrorCode === 'UPSTREAM_QUOTA'
+        ? 'The AI image server is temporarily busy (quota limit). Zero credits were deducted and your free preview remains safe.'
+        : lastErrorCode === 'UPSTREAM_AUTH'
+          ? 'The server Gemini API key needs billing or permission verification. Zero credits were deducted and your free preview remains safe.'
+          : lastErrorCode === 'NO_IMAGE_RETURNED'
+            ? 'The AI model responded without an image for this prompt. Zero credits were deducted and your free preview remains available.'
+            : 'AI design generation could not complete due to a temporary server error. Zero credits were deducted and your free preview remains safe.';
+
+      return res.status(lastHttpStatus).json({
         success: false,
-        error: 'The AI model responded without an image for this prompt. Zero credits were deducted and your free preview remains available. Try describing the visual scene more clearly.',
-        code: 'NO_IMAGE_RETURNED',
+        error: safeUserMessage,
+        code: lastErrorCode,
         creditsDeducted: 0,
         trialRestored: generationMode === 'free_trial_preview',
       });
@@ -3045,7 +3448,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
 
     // 9. SUCCESS ONLY: ATOMIC TRIAL CLAIM / CREDIT DEDUCTION & REAL COST LOGGING
     const callCostInr = wantsHd ? ESTIMATED_HD_IMAGE_COST_INR : ESTIMATED_IMAGE_COST_INR;
-    aiDailyEstimatedSpendInr = Number((aiDailyEstimatedSpendInr + callCostInr).toFixed(2));
+    aiDailyEstimatedSpendInr = Number((dailySpend.totalInr + callCostInr).toFixed(2));
     (userState as any).totalEstimatedAiCostInr = Number((((userState as any).totalEstimatedAiCostInr || 0) + callCostInr).toFixed(2));
     userState.imageRequestsUsed = (userState.imageRequestsUsed || 0) + 1;
 
@@ -3057,20 +3460,30 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     if (generationMode === 'free_trial_preview') {
       isWatermarkedPreview = true;
       trialNowUsed = true;
-      aiDailyTrialSpendInr = Number((aiDailyTrialSpendInr + callCostInr).toFixed(2));
+      aiDailyTrialSpendInr = Number((dailySpend.trialInr + callCostInr).toFixed(2));
       freeTrialClaimedUsers.add(resolvedUserId);
       freeTrialClaimedUsers.add(resolvedEmail);
       (userState as any).freeTrialUsed = true;
 
       if (supabaseAdmin) {
         try {
-          await supabaseAdmin
+          const { error: trialErr } = await supabaseAdmin
             .from('profiles')
             .update({
               free_trial_used: true,
               free_trial_used_at: new Date().toISOString(),
             })
             .eq('id', resolvedUserId);
+
+          if (trialErr) {
+            const fallbackTrial = await supabaseAdmin
+              .from('profiles')
+              .update({ free_trial_used: true })
+              .eq('id', resolvedUserId);
+            if (fallbackTrial.error) {
+              console.warn('[profiles.free_trial_used update notice]:', fallbackTrial.error.message);
+            }
+          }
         } catch (dbErr) {
           console.warn('Profile trial flag update notice:', dbErr);
         }
@@ -3082,7 +3495,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
 
       if (supabaseAdmin) {
         try {
-          await supabaseAdmin
+          const { error: crErr } = await supabaseAdmin
             .from('user_credits')
             .upsert(
               {
@@ -3093,6 +3506,12 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
               },
               { onConflict: 'user_id' }
             );
+          if (crErr) {
+            await supabaseAdmin
+              .from('user_credits')
+              .update({ credits: remainingCredits })
+              .eq('user_id', resolvedUserId);
+          }
         } catch (dbErr) {
           console.warn('Credit deduction sync notice:', dbErr);
         }
@@ -3136,7 +3555,6 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       imageUrl: resultImageUrl,
       aspectRatio: chosenAspect,
       category: cleanCategory,
-      prompt: userPrompt,
       conceptLabel: 'AI-Generated Concept',
       isWatermarkedPreview,
       downloadAllowed: !isWatermarkedPreview,
@@ -3148,7 +3566,6 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       freeTrialUsed: trialNowUsed,
       mode: generationMode,
       modelUsed: selectedModel,
-      textNotes: geminiTextResult.trim() || undefined,
     });
     } finally {
       if (concurrencyAcquired) {
