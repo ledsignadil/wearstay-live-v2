@@ -1,0 +1,49 @@
+name: WearStay Safe Build Monitor
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily at 03:00 IST (21:30 UTC)
+    - cron: "30 21 * * *"
+  push:
+    branches:
+      - chore/wearstay-safe-monitoring
+    paths:
+      - "src/**"
+      - "sections/**"
+      - "scripts/**"
+      - "api/**"
+      - "server.ts"
+      - "package.json"
+      - "vite.config.ts"
+      - ".github/workflows/wearstay-safe-monitoring.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wearstay-safe-build-monitor
+  cancel-in-progress: true
+
+jobs:
+  build-check:
+    name: Install and production build (no deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Confirm build output
+        run: test -f dist/index.html
