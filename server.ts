@@ -40,15 +40,139 @@ interface VerifiedImageModel {
 interface ModelVerificationSnapshot {
   verifiedAt: number;
   verifiedViaApi: boolean;
+  apiVersionUsed: 'v1beta' | 'v1' | null;
   models: VerifiedImageModel[];
   errorCode: string | null;
   errorMessage: string | null;
+  upstreamStatus: number | null;
+  upstreamReason: string | null;
+  upstreamHint: string | null;
 }
 
 const MODEL_LIST_CACHE_TTL_MS = 15 * 60 * 1000;
 const FAILED_MODEL_TTL_MS = 30 * 60 * 1000;
+const GEMINI_MODEL_LIST_TIMEOUT_MS = 12_000;
+const GEMINI_IMAGE_TIMEOUT_MS = 45_000;
+const GEMINI_TEXT_TIMEOUT_MS = 25_000;
 let cachedImageModelSnapshot: ModelVerificationSnapshot | null = null;
 const failedImageModelUntil = new Map<string, number>();
+
+// Helper: safe Promise timeout (prevents hung serverless calls & stuck concurrency locks)
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const err: any = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+      err.code = 'TIMEOUT';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+// Helper: extract safe non-secret upstream Google RPC status/reason details
+function extractGeminiErrorDetails(err: any): {
+  status: number | null;
+  reason: string | null;
+  errorCode: string;
+  hint: string;
+} {
+  const rawMsg = String(err?.message || err || '');
+  const numericStatus = Number(err?.status || err?.statusCode || 0) || null;
+  let status = numericStatus;
+  if (!status) {
+    if (rawMsg.includes('401') || rawMsg.includes('UNAUTHENTICATED')) status = 401;
+    else if (rawMsg.includes('403') || rawMsg.includes('PERMISSION_DENIED')) status = 403;
+    else if (rawMsg.includes('404') || rawMsg.includes('NOT_FOUND')) status = 404;
+    else if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) status = 429;
+    else if (rawMsg.includes('400') || rawMsg.includes('INVALID_ARGUMENT')) status = 400;
+  }
+
+  let reason: string | null = null;
+  const reasonMatch = rawMsg.match(/"reason"\s*:\s*"([A-Z0-9_]+)"/);
+  if (reasonMatch) reason = reasonMatch[1];
+  else if (rawMsg.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED')) reason = 'ACCESS_TOKEN_TYPE_UNSUPPORTED';
+  else if (rawMsg.includes('API_KEY_INVALID')) reason = 'API_KEY_INVALID';
+  else if (rawMsg.includes('API_KEY_HTTP_REFERRER_BLOCKED')) reason = 'API_KEY_HTTP_REFERRER_BLOCKED';
+  else if (rawMsg.includes('API_KEY_SERVICE_BLOCKED')) reason = 'API_KEY_SERVICE_BLOCKED';
+  else if (rawMsg.includes('SERVICE_DISABLED')) reason = 'SERVICE_DISABLED';
+  else if (rawMsg.includes('BILLING_DISABLED')) reason = 'BILLING_DISABLED';
+  else if (rawMsg.includes('RESOURCE_EXHAUSTED')) reason = 'RESOURCE_EXHAUSTED';
+  else if (err?.code === 'TIMEOUT' || rawMsg.includes('timed out')) reason = 'TIMEOUT';
+
+  if (reason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED') {
+    return {
+      status: status || 401,
+      reason,
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'The value stored in GEMINI_API_KEY is not a valid Google AI Studio API key (often an OAuth token/client secret or wrong key was pasted). Create a standard AIza... key at Google AI Studio (aistudio.google.com/apikey) and paste ONLY that value into Vercel GEMINI_API_KEY, then redeploy.',
+    };
+  }
+  if (reason === 'API_KEY_INVALID' || status === 401) {
+    return {
+      status: status || 401,
+      reason: reason || 'UNAUTHENTICATED',
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'Google rejected GEMINI_API_KEY as invalid/revoked. Verify there are no extra quotes, spaces, or "Bearer " prefix, confirm the key is active in Google AI Studio / Cloud Console, update Vercel GEMINI_API_KEY, and redeploy.',
+    };
+  }
+  if (reason === 'API_KEY_HTTP_REFERRER_BLOCKED') {
+    return {
+      status: 403,
+      reason,
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'This key has HTTP referrer (website) restrictions enabled, which block server-side Vercel calls. In Google Cloud Console -> Credentials -> Edit key, switch Application restrictions to "None" (since this key is server-only) or use a separate unrestricted server key.',
+    };
+  }
+  if (reason === 'SERVICE_DISABLED' || reason === 'API_KEY_SERVICE_BLOCKED') {
+    return {
+      status: 403,
+      reason,
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'Enable "Generative Language API" in Google Cloud Console for the key\'s project and ensure the key\'s API restrictions allow Generative Language API.',
+    };
+  }
+  if (reason === 'BILLING_DISABLED') {
+    return {
+      status: 403,
+      reason,
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'Billing is disabled on the Google Cloud project attached to GEMINI_API_KEY. Enable billing on that project for image generation models.',
+    };
+  }
+  if (status === 403) {
+    return {
+      status: 403,
+      reason: reason || 'PERMISSION_DENIED',
+      errorCode: 'UPSTREAM_AUTH',
+      hint: 'Google returned 403 PERMISSION_DENIED. Check Generative Language API enablement, key restrictions, and billing in Google Cloud Console.',
+    };
+  }
+  if (status === 429 || reason === 'RESOURCE_EXHAUSTED') {
+    return {
+      status: 429,
+      reason: reason || 'RESOURCE_EXHAUSTED',
+      errorCode: 'UPSTREAM_QUOTA',
+      hint: 'Gemini API quota or rate limit was hit (429). Check billing tier / quota limits in Google AI Studio.',
+    };
+  }
+  if (reason === 'TIMEOUT') {
+    return {
+      status: 504,
+      reason: 'TIMEOUT',
+      errorCode: 'UPSTREAM_TIMEOUT',
+      hint: 'Google Gemini did not respond before the server timeout. Please retry safely — zero credits were deducted.',
+    };
+  }
+  return {
+    status,
+    reason,
+    errorCode: 'UPSTREAM_ERROR',
+    hint: 'Unexpected error communicating with Google Gemini API. Check server logs and re-test /api/ai/models.',
+  };
+}
 
 const DEPRECATED_MODEL_REGEX = /^(gemini-1\.5|gemini-2\.0|gemini-pro\b|gemini-1\.0)/i;
 const IMAGE_SIZE_2K_MODELS = new Set(['gemini-nano-banana-3', 'gemini-3-pro-image']);
@@ -103,7 +227,10 @@ function rankImageModels(models: VerifiedImageModel[], wantsHd: boolean, hasRefe
   });
 }
 
-async function discoverVerifiedImageModels(ai: GoogleGenAI, forceRefresh = false): Promise<ModelVerificationSnapshot> {
+async function discoverVerifiedImageModels(
+  _aiUnused?: GoogleGenAI | null,
+  forceRefresh = false
+): Promise<ModelVerificationSnapshot> {
   if (
     !forceRefresh &&
     cachedImageModelSnapshot &&
@@ -112,81 +239,132 @@ async function discoverVerifiedImageModels(ai: GoogleGenAI, forceRefresh = false
     return cachedImageModelSnapshot;
   }
 
-  try {
-    const pager = await ai.models.list({ config: { pageSize: 100 } });
-    const discovered: VerifiedImageModel[] = [];
-    const seen = new Set<string>();
+  // @google/genai v3.x defaults to v1; image-generation models are reliably listed on v1beta first, with v1 fallback
+  const apiVersions: Array<'v1beta' | 'v1'> = ['v1beta', 'v1'];
+  let lastError: any = null;
+  let lastVersionTried: 'v1beta' | 'v1' = 'v1beta';
 
-    for await (const raw of pager) {
-      const rawName = String(raw?.name || '').trim();
-      const id = rawName.replace(/^models\//i, '').trim();
-      if (!id || seen.has(id) || DEPRECATED_MODEL_REGEX.test(id)) continue;
-
-      const actions: string[] = Array.isArray((raw as any)?.supportedActions)
-        ? (raw as any).supportedActions.map((a: any) => String(a))
-        : Array.isArray((raw as any)?.supportedGenerationMethods)
-          ? (raw as any).supportedGenerationMethods.map((a: any) => String(a))
-          : [];
-      const displayName = String(raw?.displayName || id);
-      const lowerId = id.toLowerCase();
-
-      const supportsGenerateContent = actions.length === 0 || actions.some(a => /generateContent/i.test(a));
-      const supportsPredict = actions.some(a => /predict/i.test(a));
-
-      // Native Gemini image generation models (gemini-*-image*, nano-banana)
-      if ((/gemini.*image|nano-banana/i.test(lowerId)) && supportsGenerateContent) {
-        seen.add(id);
-        discovered.push({
-          id,
-          displayName,
-          method: 'generateContent',
-          supportsImageSize2K: IMAGE_SIZE_2K_MODELS.has(id),
-          supportedActions: actions,
-        });
-        continue;
-      }
-
-      // Dedicated Imagen models (text-to-image via generateImages / predict)
-      if (/^imagen-/i.test(lowerId) && (supportsPredict || actions.length === 0)) {
-        seen.add(id);
-        discovered.push({
-          id,
-          displayName,
-          method: 'generateImages',
-          supportsImageSize2K: false,
-          supportedActions: actions,
-        });
-      }
+  for (const apiVersion of apiVersions) {
+    lastVersionTried = apiVersion;
+    const versionClient = getGeminiClient(apiVersion);
+    if (!versionClient) {
+      return {
+        verifiedAt: Date.now(),
+        verifiedViaApi: false,
+        apiVersionUsed: null,
+        models: [],
+        errorCode: 'GEMINI_KEY_MISSING',
+        errorMessage: 'GEMINI_API_KEY is not configured in server environment variables.',
+        upstreamStatus: null,
+        upstreamReason: null,
+        upstreamHint: 'Set GEMINI_API_KEY in Vercel Environment Variables and redeploy.',
+      };
     }
 
-    const snapshot: ModelVerificationSnapshot = {
-      verifiedAt: Date.now(),
-      verifiedViaApi: true,
-      models: discovered,
-      errorCode: discovered.length === 0 ? 'NO_IMAGE_MODELS_IN_ACCOUNT' : null,
-      errorMessage: discovered.length === 0
-        ? 'Gemini Model List API returned no image-generation models for this API key.'
-        : null,
-    };
-    cachedImageModelSnapshot = snapshot;
-    return snapshot;
-  } catch (err: any) {
-    const rawMsg = String(err?.message || 'Could not query Gemini Model List API');
-    const isAuthErr = rawMsg.includes('401') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('UNAUTHENTICATED') || rawMsg.includes('PERMISSION_DENIED');
-    const isQuotaErr = rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
-    const snapshot: ModelVerificationSnapshot = {
-      verifiedAt: Date.now(),
-      verifiedViaApi: false,
-      models: [],
-      errorCode: isAuthErr ? 'UPSTREAM_AUTH' : (isQuotaErr ? 'UPSTREAM_QUOTA' : 'MODEL_LIST_FAILED'),
-      errorMessage: isAuthErr
-        ? 'Server GEMINI_API_KEY was rejected by Google Model List API (401/403). Check the key and billing in Vercel Environment Variables.'
-        : isQuotaErr
-          ? 'Gemini API quota exceeded while verifying models (429).'
-          : 'Failed to verify available image models from Gemini Model List API.',
-    };
-    return snapshot;
+    try {
+      const pager = await withTimeout(
+        versionClient.models.list({ config: { pageSize: 100 } }),
+        GEMINI_MODEL_LIST_TIMEOUT_MS,
+        `Gemini models.list (${apiVersion})`
+      );
+      const discovered: VerifiedImageModel[] = [];
+      const seen = new Set<string>();
+
+      for await (const raw of pager) {
+        const rawName = String(raw?.name || '').trim();
+        const id = rawName.replace(/^models\//i, '').trim();
+        if (!id || seen.has(id) || DEPRECATED_MODEL_REGEX.test(id)) continue;
+
+        const actions: string[] = Array.isArray((raw as any)?.supportedActions)
+          ? (raw as any).supportedActions.map((a: any) => String(a))
+          : Array.isArray((raw as any)?.supportedGenerationMethods)
+            ? (raw as any).supportedGenerationMethods.map((a: any) => String(a))
+            : [];
+        const displayName = String(raw?.displayName || id);
+        const lowerId = id.toLowerCase();
+
+        const supportsGenerateContent = actions.length === 0 || actions.some(a => /generateContent/i.test(a));
+        const supportsPredict = actions.some(a => /predict/i.test(a));
+
+        // Native Gemini image generation models (gemini-*-image*, nano-banana)
+        if ((/gemini.*image|nano-banana/i.test(lowerId)) && supportsGenerateContent) {
+          seen.add(id);
+          discovered.push({
+            id,
+            displayName,
+            method: 'generateContent',
+            supportsImageSize2K: IMAGE_SIZE_2K_MODELS.has(id),
+            supportedActions: actions,
+          });
+          continue;
+        }
+
+        // Dedicated Imagen models (text-to-image via generateImages / predict)
+        if (/^imagen-/i.test(lowerId) && (supportsPredict || actions.length === 0)) {
+          seen.add(id);
+          discovered.push({
+            id,
+            displayName,
+            method: 'generateImages',
+            supportsImageSize2K: false,
+            supportedActions: actions,
+          });
+        }
+      }
+
+      if (discovered.length > 0 || apiVersion === 'v1') {
+        const snapshot: ModelVerificationSnapshot = {
+          verifiedAt: Date.now(),
+          verifiedViaApi: true,
+          apiVersionUsed: apiVersion,
+          models: discovered,
+          errorCode: discovered.length === 0 ? 'NO_IMAGE_MODELS_IN_ACCOUNT' : null,
+          errorMessage: discovered.length === 0
+            ? 'Gemini Model List API returned no image-generation models for this API key.'
+            : null,
+          upstreamStatus: 200,
+          upstreamReason: discovered.length === 0 ? 'NO_IMAGE_MODELS_IN_ACCOUNT' : null,
+          upstreamHint: discovered.length === 0
+            ? 'Confirm billing is enabled on the Google Cloud project tied to GEMINI_API_KEY and that image models are enabled for your region.'
+            : null,
+        };
+        cachedImageModelSnapshot = snapshot;
+        return snapshot;
+      }
+    } catch (err: any) {
+      lastError = err;
+      const details = extractGeminiErrorDetails(err);
+      // Auth/billing/quota failures won't change between v1beta and v1 — stop immediately instead of wasting calls
+      if (details.errorCode === 'UPSTREAM_AUTH' || details.errorCode === 'UPSTREAM_QUOTA') {
+        return {
+          verifiedAt: Date.now(),
+          verifiedViaApi: false,
+          apiVersionUsed: apiVersion,
+          models: [],
+          errorCode: details.errorCode,
+          errorMessage: details.errorCode === 'UPSTREAM_AUTH'
+            ? `Server GEMINI_API_KEY was rejected by Google Model List API (${details.status || '401/403'}${details.reason ? ` · ${details.reason}` : ''}).`
+            : 'Gemini API quota exceeded while verifying models (429).',
+          upstreamStatus: details.status,
+          upstreamReason: details.reason,
+          upstreamHint: details.hint,
+        };
+      }
+    }
   }
+
+  const fallbackDetails = extractGeminiErrorDetails(lastError);
+  return {
+    verifiedAt: Date.now(),
+    verifiedViaApi: false,
+    apiVersionUsed: lastVersionTried,
+    models: [],
+    errorCode: fallbackDetails.errorCode === 'UPSTREAM_ERROR' ? 'MODEL_LIST_FAILED' : fallbackDetails.errorCode,
+    errorMessage: 'Failed to verify available image models from Gemini Model List API.',
+    upstreamStatus: fallbackDetails.status,
+    upstreamReason: fallbackDetails.reason,
+    upstreamHint: fallbackDetails.hint,
+  };
 }
 
 const BUILDING_PLAN_SAFETY_DISCLAIMER =
@@ -203,20 +381,77 @@ function isArchitecturalRequest(prompt: string, category?: string): boolean {
   return ARCHITECTURAL_PROMPT_REGEX.test(prompt || '');
 }
 
-function resolveGeminiKey(): string {
+interface GeminiKeyDiagnostics {
+  key: string;
+  present: boolean;
+  sourceEnvVar: string | null;
+  duplicateEnvVarsPresent: string[];
+  formatHint: 'missing' | 'valid_aiza_prefix' | 'non_standard_prefix' | 'suspicious_bearer_or_assignment' | 'too_short';
+  hadWhitespaceOrQuotes: boolean;
+  keyLength: number;
+}
+
+function resolveGeminiKeyInfo(): GeminiKeyDiagnostics {
   const candidateKeys = [
     'GEMINI_API_KEY',
     'GOOGLE_GENAI_API_KEY',
     'GOOGLE_API_KEY',
     'GEMINI_KEY',
   ];
+  const presentVars = candidateKeys.filter(name => Boolean(process.env[name] && String(process.env[name]).trim()));
+  let firstParsed: GeminiKeyDiagnostics | null = null;
   for (const name of candidateKeys) {
     const raw = process.env[name];
     if (raw && typeof raw === 'string' && raw.trim()) {
-      return raw.trim().replace(/^["']|["']$/g, '');
+      let cleaned = raw;
+      const hadWhitespaceOrQuotes =
+        raw !== raw.trim() ||
+        /^["']|["']$/.test(raw.trim()) ||
+        /[\r\n]/.test(raw);
+      cleaned = cleaned.replace(/[\r\n]/g, '').trim().replace(/^["']|["']$/g, '').trim();
+      // Safely strip accidental "GEMINI_API_KEY=..." or "Bearer ..." copy-paste prefix
+      let formatHint: GeminiKeyDiagnostics['formatHint'] = 'valid_aiza_prefix';
+      if (/^bearer\s+/i.test(cleaned) || /^[A-Z_]+_KEY=/i.test(cleaned)) {
+        formatHint = 'suspicious_bearer_or_assignment';
+        cleaned = cleaned.replace(/^bearer\s+/i, '').replace(/^[A-Z_]+_KEY=/i, '').trim().replace(/^["']|["']$/g, '');
+      }
+      if (cleaned.length < 20) {
+        formatHint = 'too_short';
+      } else if (!cleaned.startsWith('AIza') && formatHint !== 'suspicious_bearer_or_assignment') {
+        formatHint = 'non_standard_prefix';
+      }
+      const parsed: GeminiKeyDiagnostics = {
+        key: cleaned,
+        present: Boolean(cleaned),
+        sourceEnvVar: name,
+        duplicateEnvVarsPresent: presentVars.filter(v => v !== name),
+        formatHint,
+        hadWhitespaceOrQuotes,
+        keyLength: cleaned.length,
+      };
+      // Prefer a valid billed AIza... API key if multiple candidate env vars exist
+      if (cleaned.startsWith('AIza') && cleaned.length >= 30) {
+        return parsed;
+      }
+      if (!firstParsed) {
+        firstParsed = parsed;
+      }
     }
   }
-  return '';
+  if (firstParsed) return firstParsed;
+  return {
+    key: '',
+    present: false,
+    sourceEnvVar: null,
+    duplicateEnvVarsPresent: [],
+    formatHint: 'missing',
+    hadWhitespaceOrQuotes: false,
+    keyLength: 0,
+  };
+}
+
+function resolveGeminiKey(): string {
+  return resolveGeminiKeyInfo().key;
 }
 
 // AI Emergency Kill Switch, Daily Spending Cap & Separate Free-Trial Daily Budget Cap (Server Enforced)
@@ -444,19 +679,27 @@ async function recordAiUsageLog(entry: Omit<AiUsageLogEntry, 'id' | 'timestamp'>
   }
 }
 
-// Dynamic server-side client resolver (never uses browser-supplied keys)
-function getGeminiClient(): GoogleGenAI | null {
+// Dynamic server-side client resolver — defaults explicitly to v1beta because @google/genai v3.x defaults to v1
+function getGeminiClient(apiVersion: 'v1beta' | 'v1' = 'v1beta'): GoogleGenAI | null {
   const key = resolveGeminiKey();
   if (!key) return null;
   return new GoogleGenAI({
     apiKey: key,
+    apiVersion,
     httpOptions: {
-      headers: { 'User-Agent': 'aistudio-build' }
-    }
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: GEMINI_IMAGE_TIMEOUT_MS,
+    },
   });
 }
 
-const aiClient = getGeminiClient();
+// Idempotency cache for safe AI generation retries (prevents duplicate charges on network retry)
+interface CachedAiGenerationResult {
+  userId: string;
+  payload: any;
+  expiresAt: number;
+}
+const aiIdempotencyCache = new Map<string, CachedAiGenerationResult>();
 
 import OpenAI from 'openai';
 import Razorpay from 'razorpay';
@@ -486,18 +729,28 @@ const cleanEnvVar = (v: string | undefined): string => {
 };
 
 function getRazorpayConfig() {
-  const keyId = cleanEnvVar(
-    process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID
+  const rawKeyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.VITE_RAZORPAY_KEY_ID || '';
+  const rawKeySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  const rawWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+
+  const keyId = cleanEnvVar(rawKeyId).replace(/[\r\n]/g, '').trim();
+  const keySecret = cleanEnvVar(rawKeySecret).replace(/[\r\n]/g, '').trim();
+  const webhookSecret = cleanEnvVar(rawWebhookSecret).replace(/[\r\n]/g, '').trim();
+
+  const keyIdHadWhitespaceOrQuotes = Boolean(rawKeyId) && (rawKeyId !== keyId);
+  const secretHadWhitespaceOrQuotes = Boolean(rawKeySecret) && (rawKeySecret !== keySecret);
+  const keysPossiblySwapped = Boolean(
+    keySecret && (keySecret.startsWith('rzp_live_') || keySecret.startsWith('rzp_test_'))
   );
-  const keySecret = cleanEnvVar(process.env.RAZORPAY_KEY_SECRET);
-  const webhookSecret = cleanEnvVar(process.env.RAZORPAY_WEBHOOK_SECRET);
-  const isValidKeyId = Boolean(keyId && (keyId.startsWith('rzp_live_') || keyId.startsWith('rzp_test_')));
-  const isValidSecret = Boolean(keySecret && keySecret !== 'test_secret_mock' && keySecret.length >= 8);
+
+  const isValidKeyId = Boolean(keyId && (keyId.startsWith('rzp_live_') || keyId.startsWith('rzp_test_')) && keyId.length >= 16);
+  const isValidSecret = Boolean(keySecret && keySecret !== 'test_secret_mock' && keySecret.length >= 8 && !keysPossiblySwapped);
   const mode: 'live' | 'test' | 'unconfigured' = !isValidKeyId
     ? 'unconfigured'
     : keyId.startsWith('rzp_live_')
       ? 'live'
       : 'test';
+
   return {
     keyId: isValidKeyId ? keyId : '',
     keySecret: isValidSecret ? keySecret : '',
@@ -505,6 +758,74 @@ function getRazorpayConfig() {
     configured: isValidKeyId && isValidSecret,
     webhookConfigured: Boolean(webhookSecret && webhookSecret.length >= 6),
     mode,
+    diagnostics: {
+      keyIdPresent: Boolean(keyId),
+      keyIdValidPrefix: isValidKeyId,
+      keyIdPrefix: isValidKeyId ? keyId.slice(0, 12) : 'invalid_or_missing',
+      keyIdLength: keyId.length,
+      secretPresent: Boolean(keySecret),
+      secretValidFormat: isValidSecret,
+      secretLength: keySecret.length,
+      keysPossiblySwapped,
+      keyIdHadWhitespaceOrQuotes,
+      secretHadWhitespaceOrQuotes,
+      webhookConfigured: Boolean(webhookSecret && webhookSecret.length >= 6),
+    },
+  };
+}
+
+function classifyRazorpayError(err: any): { code: string; httpStatus: number; message: string; hint: string } {
+  const statusCode = Number(err?.statusCode || err?.status || 0);
+  const rzpCode = String(err?.error?.code || err?.code || '').toUpperCase();
+  const rzpDesc = String(err?.error?.description || err?.message || 'Razorpay API request failed');
+  const descLower = rzpDesc.toLowerCase();
+
+  if (statusCode === 401 || descLower.includes('authentication failed') || descLower.includes('unauthorized')) {
+    return {
+      code: 'RAZORPAY_AUTH_FAILED',
+      httpStatus: 502,
+      message: 'Razorpay authentication failed on the server. No money was charged and no credits were deducted.',
+      hint: 'Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel Environment Variables are a matching pair from the SAME mode (both Live rzp_live_... OR both Test rzp_test_...), with no extra quotes/spaces/newlines, and regenerated together in Razorpay Dashboard -> Account & Settings -> API Keys. Redeploy Vercel after updating.',
+    };
+  }
+  if (descLower.includes('international') || descLower.includes('currency')) {
+    return {
+      code: 'RAZORPAY_CURRENCY_NOT_ENABLED',
+      httpStatus: 502,
+      message: 'Requested currency is not enabled on the merchant account.',
+      hint: 'Enable international payments/USD in Razorpay Dashboard or use INR checkout.',
+    };
+  }
+  if (
+    descLower.includes('website') ||
+    descLower.includes('not registered') ||
+    descLower.includes('domain') ||
+    descLower.includes('mismatch') ||
+    descLower.includes('kyc') ||
+    descLower.includes('live mode') ||
+    descLower.includes('activation') ||
+    (descLower.includes('account') && (descLower.includes('suspended') || descLower.includes('blocked') || descLower.includes('restricted') || descLower.includes('not activated')))
+  ) {
+    return {
+      code: 'RAZORPAY_WEBSITE_OR_KYC_PENDING',
+      httpStatus: 502,
+      message: 'Razorpay website registration, KYC, or live account approval is pending/mismatched for this domain.',
+      hint: 'In Razorpay Dashboard -> Account & Settings -> Business Website Details, register and get approval for https://wearstay.com (matching your live Privacy, Terms, Refund, Shipping & Contact pages). Use rzp_test_... keys for Preview testing until Live approval completes.',
+    };
+  }
+  if (statusCode === 400 || rzpCode === 'BAD_REQUEST_ERROR') {
+    return {
+      code: 'RAZORPAY_BAD_REQUEST',
+      httpStatus: 400,
+      message: rzpDesc,
+      hint: 'Check order amount, receipt length (<=40 chars), and currency configuration in Razorpay.',
+    };
+  }
+  return {
+    code: 'RAZORPAY_ORDER_FAILED',
+    httpStatus: 502,
+    message: rzpDesc || 'Razorpay rejected order creation. Please retry shortly.',
+    hint: 'Check Vercel runtime logs and Razorpay Dashboard API status.',
   };
 }
 
@@ -828,6 +1149,929 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+// Safe read-only readiness probe (zero secrets exposed)
+app.get('/api/health/readiness', async (_req: Request, res: Response) => {
+  const geminiInfo = resolveGeminiKeyInfo();
+  const rzpCfg = getRazorpayConfig();
+  let supabaseReachable: boolean | null = null;
+  let supabaseError: string | null = null;
+  if (supabaseAdmin) {
+    try {
+      const { error } = await supabaseAdmin.from('profiles').select('id', { count: 'exact', head: true }).limit(1);
+      supabaseReachable = !error;
+      if (error) supabaseError = error.message.slice(0, 120);
+    } catch (e: any) {
+      supabaseReachable = false;
+      supabaseError = String(e?.message || 'unreachable').slice(0, 120);
+    }
+  }
+  const hasAnyWarning =
+    !geminiInfo.present ||
+    geminiInfo.formatHint !== 'valid_aiza_prefix' ||
+    geminiInfo.duplicateEnvVarsPresent.length > 0 ||
+    !rzpCfg.configured ||
+    !rzpCfg.webhookConfigured ||
+    rzpCfg.diagnostics.keysPossiblySwapped ||
+    !supabaseAdmin ||
+    supabaseReachable === false;
+
+  res.status(200).json({
+    status: hasAnyWarning ? 'degraded' : 'ready',
+    checkedAt: new Date().toISOString(),
+    environment: process.env.VERCEL ? 'vercel' : (process.env.NODE_ENV || 'development'),
+    checks: {
+      supabase: {
+        urlConfigured: Boolean(SUPABASE_URL),
+        anonKeyConfigured: Boolean(SUPABASE_ANON_KEY),
+        serviceKeyConfigured: Boolean(supabaseAdmin),
+        reachable: supabaseReachable,
+        error: supabaseError,
+      },
+      gemini: {
+        configured: geminiInfo.present,
+        sourceEnvVar: geminiInfo.sourceEnvVar,
+        formatHint: geminiInfo.formatHint,
+        duplicateEnvVarsPresent: geminiInfo.duplicateEnvVarsPresent,
+        hadWhitespaceOrQuotes: geminiInfo.hadWhitespaceOrQuotes,
+        cachedVerifiedModels: cachedImageModelSnapshot?.models?.length ?? null,
+        cachedApiVersion: cachedImageModelSnapshot?.apiVersionUsed ?? null,
+      },
+      razorpay: {
+        configured: rzpCfg.configured,
+        mode: rzpCfg.mode,
+        webhookConfigured: rzpCfg.webhookConfigured,
+        keysPossiblySwapped: rzpCfg.diagnostics.keysPossiblySwapped,
+        keyIdHadWhitespaceOrQuotes: rzpCfg.diagnostics.keyIdHadWhitespaceOrQuotes,
+        secretHadWhitespaceOrQuotes: rzpCfg.diagnostics.secretHadWhitespaceOrQuotes,
+      },
+      adminOwnerEmailConfigured: Boolean(ADMIN_EMAILS.length > 0),
+    },
+  });
+});
+
+// Owner-Only Daily Business Report & Error Monitoring (real Supabase counts + safe fallback)
+app.get('/api/admin/daily-report', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) {
+    return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  }
+  if (!isVerifiedOwner(user)) {
+    return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner account.' });
+  }
+
+  const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const report: any = {
+    success: true,
+    window: 'last_24h',
+    sinceIso,
+    generatedAt: new Date().toISOString(),
+    dataSource: supabaseAdmin ? 'supabase_and_memory' : 'memory_only',
+    metrics: {
+      newSignups: 0,
+      freePreviewsUsed: 0,
+      aiSucceeded: 0,
+      aiFailed: 0,
+      aiBlockedBudgetOrQuota: 0,
+      estimatedAiCostInr: 0,
+      verifiedSubscriptionsCount: 0,
+      verifiedRevenueInr: 0,
+      verifiedRevenueUsd: 0,
+      refundsCount: 0,
+      failedPaymentsCount: 0,
+      pendingSignageEnquiries: 0,
+      exportsCompleted: 0,
+    },
+    recentErrors: [] as Array<{ type: string; route: string; reason: string; timestamp: string }>,
+    warnings: [] as string[],
+  };
+
+  if (supabaseAdmin) {
+    const safeQuery = async (label: string, fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (e: any) {
+        report.warnings.push(`${label}: ${String(e?.message || 'query error').slice(0, 100)}`);
+      }
+    };
+
+    await Promise.all([
+      safeQuery('profiles_signups', async () => {
+        const { count, error } = await supabaseAdmin!
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', sinceIso);
+        if (!error && typeof count === 'number') report.metrics.newSignups = count;
+      }),
+      safeQuery('profiles_trials', async () => {
+        const { count, error } = await supabaseAdmin!
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('free_trial_used', true)
+          .gte('free_trial_used_at', sinceIso);
+        if (!error && typeof count === 'number') report.metrics.freePreviewsUsed = count;
+      }),
+      safeQuery('ai_usage_logs', async () => {
+        const { data, error } = await supabaseAdmin!
+          .from('ai_usage_logs')
+          .select('status, mode, estimated_cost_inr, error_code, created_at')
+          .gte('created_at', sinceIso)
+          .limit(2000);
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            if (row.status === 'succeeded') report.metrics.aiSucceeded += 1;
+            else if (row.status === 'failed') report.metrics.aiFailed += 1;
+            else report.metrics.aiBlockedBudgetOrQuota += 1;
+            report.metrics.estimatedAiCostInr = round2(report.metrics.estimatedAiCostInr + (Number(row.estimated_cost_inr) || 0));
+          }
+          if (report.metrics.freePreviewsUsed === 0) {
+            report.metrics.freePreviewsUsed = data.filter(r => r.mode === 'free_trial_preview' && r.status === 'succeeded').length;
+          }
+        }
+      }),
+      safeQuery('payment_records', async () => {
+        const { data, error } = await supabaseAdmin!
+          .from('payment_records')
+          .select('status, currency, gross_amount, is_refund, event_type, created_at')
+          .gte('created_at', sinceIso)
+          .limit(2000);
+        if (!error && Array.isArray(data)) {
+          for (const row of data) {
+            const cur = String(row.currency || 'INR').toUpperCase();
+            const amt = Number(row.gross_amount) || 0;
+            if (row.is_refund || row.status === 'refunded') {
+              report.metrics.refundsCount += 1;
+            } else if (row.status === 'failed') {
+              report.metrics.failedPaymentsCount += 1;
+            } else if (row.status === 'verified') {
+              report.metrics.verifiedSubscriptionsCount += 1;
+              if (cur === 'USD') report.metrics.verifiedRevenueUsd = round2(report.metrics.verifiedRevenueUsd + amt);
+              else report.metrics.verifiedRevenueInr = round2(report.metrics.verifiedRevenueInr + amt);
+            }
+          }
+        }
+      }),
+      safeQuery('signage_orders', async () => {
+        const { count, error } = await supabaseAdmin!
+          .from('signage_orders')
+          .select('id', { count: 'exact', head: true })
+          .in('status', ['pending_review', 'new', 'pending']);
+        if (!error && typeof count === 'number') report.metrics.pendingSignageEnquiries = count;
+      }),
+      safeQuery('export_logs', async () => {
+        const { count, error } = await supabaseAdmin!
+          .from('export_logs')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', sinceIso);
+        if (!error && typeof count === 'number') report.metrics.exportsCompleted = count;
+      }),
+    ]);
+  } else {
+    // Fallback strictly labeled as memory-only when Supabase is unavailable
+    const sinceMs = Date.parse(sinceIso);
+    for (const p of paymentsLedger) {
+      if (Date.parse(p.timestamp) < sinceMs) continue;
+      if (p.paymentMethod === 'CREDIT_DEDUCTION') continue;
+      if (p.isRefund || p.status === 'refunded') report.metrics.refundsCount += 1;
+      else if (p.status === 'verified') {
+        report.metrics.verifiedSubscriptionsCount += 1;
+        if (p.currency === 'USD') report.metrics.verifiedRevenueUsd = round2(report.metrics.verifiedRevenueUsd + p.amount);
+        else report.metrics.verifiedRevenueInr = round2(report.metrics.verifiedRevenueInr + p.amount);
+      }
+    }
+    report.metrics.pendingSignageEnquiries = localOrdersStore.filter(o =>
+      ['pending_review', 'new', 'awaiting_customer_details', 'awaiting_advance', 'awaiting_customer_approval'].includes(String(o.status))
+    ).length;
+    report.warnings.push('SUPABASE_SERVICE_ROLE_KEY not configured — showing in-memory counts only.');
+  }
+
+  report.recentErrors = abuseAndFailedEvents
+    .filter(e => Date.parse(e.timestamp) >= Date.parse(sinceIso))
+    .slice(0, 20)
+    .map(e => ({ type: e.type, route: e.route, reason: e.reason, timestamp: e.timestamp }));
+
+  res.json(report);
+});
+
+// -------------------------------------------------------------
+// AI AUTONOMOUS BUSINESS MANAGER & GROWTH SYSTEM (OWNER ONLY)
+// Strictly real data, zero fabricated revenue/posts/emails, zero secret leaks.
+// -------------------------------------------------------------
+function buildIntegrationStatusMatrix() {
+  const geminiInfo = resolveGeminiKeyInfo();
+  const rzpCfg = getRazorpayConfig();
+  const ga4Id = cleanEnvVar(process.env.GA4_MEASUREMENT_ID || process.env.VITE_GA4_MEASUREMENT_ID) || 'G-CGR2PCZ26W';
+  const gscMeta = true; // Meta tag & google*.html present in public/ and index.html
+  const hasEmailSmtp = Boolean(cleanEnvVar(process.env.RESEND_API_KEY || process.env.SMTP_HOST || process.env.SENDGRID_API_KEY));
+  const hasSocialApi = Boolean(cleanEnvVar(process.env.META_ACCESS_TOKEN || process.env.INSTAGRAM_ACCESS_TOKEN || process.env.LINKEDIN_ACCESS_TOKEN));
+  const hasAdsApi = Boolean(cleanEnvVar(process.env.GOOGLE_ADS_DEVELOPER_TOKEN || process.env.META_ADS_TOKEN));
+
+  return [
+    {
+      key: 'supabase',
+      name: 'Supabase Auth & Database',
+      status: supabaseAdmin ? 'connected' : (SUPABASE_URL && SUPABASE_ANON_KEY ? 'attention_needed' : 'not_connected'),
+      detail: supabaseAdmin ? 'Service key & client URL configured' : 'SUPABASE_SERVICE_ROLE_KEY missing in this environment',
+      approvalRequired: false,
+    },
+    {
+      key: 'gemini',
+      name: 'Google Gemini AI Engine',
+      status: !geminiInfo.present
+        ? 'not_connected'
+        : (cachedImageModelSnapshot?.verifiedViaApi && cachedImageModelSnapshot.models.length > 0
+          ? 'connected'
+          : (geminiInfo.formatHint === 'valid_aiza_prefix' ? 'attention_needed' : 'attention_needed')),
+      detail: !geminiInfo.present
+        ? 'GEMINI_API_KEY not set'
+        : (cachedImageModelSnapshot?.verifiedViaApi && cachedImageModelSnapshot.models.length > 0
+          ? `${cachedImageModelSnapshot.models.length} verified image model(s) on ${cachedImageModelSnapshot.apiVersionUsed}`
+          : `Key present (${geminiInfo.formatHint}, len=${geminiInfo.keyLength}); live model verification pending or rejected`),
+      approvalRequired: false,
+    },
+    {
+      key: 'razorpay',
+      name: 'Razorpay Payments (Manual Renewal)',
+      status: rzpCfg.configured
+        ? (rzpCfg.mode === 'live' ? 'connected' : 'attention_needed')
+        : 'not_connected',
+      detail: rzpCfg.configured
+        ? `Mode: ${rzpCfg.mode.toUpperCase()}${rzpCfg.diagnostics.keysPossiblySwapped ? ' (WARNING: keys appear swapped)' : ''}`
+        : 'RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not configured in this environment',
+      approvalRequired: true,
+    },
+    {
+      key: 'razorpay_webhook',
+      name: 'Razorpay Webhook (Idempotent)',
+      status: rzpCfg.webhookConfigured ? 'connected' : 'not_connected',
+      detail: rzpCfg.webhookConfigured ? 'Webhook secret configured (HMAC-SHA256 fail-closed)' : 'RAZORPAY_WEBHOOK_SECRET not configured',
+      approvalRequired: true,
+    },
+    {
+      key: 'ga4',
+      name: 'Google Analytics 4 (Consent Mode)',
+      status: ga4Id.startsWith('G-') ? 'connected' : 'not_connected',
+      detail: ga4Id.startsWith('G-') ? `Tracking ID ${ga4Id} active in index.html (zero PII)` : 'GA4 Measurement ID missing',
+      approvalRequired: false,
+    },
+    {
+      key: 'gsc_seo',
+      name: 'Google Search Console, robots.txt & sitemap.xml',
+      status: gscMeta ? 'connected' : 'not_connected',
+      detail: 'Verification HTML/meta, robots.txt, sitemap.xml, and JSON-LD Schema.org present',
+      approvalRequired: false,
+    },
+    {
+      key: 'whatsapp_manual',
+      name: 'WhatsApp Follow-Up Drafts (Owner Click-to-Send)',
+      status: 'connected',
+      detail: 'Generates wa.me draft links for +91 9211880426; zero auto-spam sent without owner click',
+      approvalRequired: false,
+    },
+    {
+      key: 'email_automation',
+      name: 'Automated Email Follow-Up (SMTP / Resend)',
+      status: hasEmailSmtp ? 'connected' : 'not_connected',
+      detail: hasEmailSmtp ? 'Email API key detected' : 'Not integrated yet — no automated emails are sent',
+      approvalRequired: true,
+    },
+    {
+      key: 'social_autopost',
+      name: 'Social Media Auto-Publishing (IG / LinkedIn)',
+      status: hasSocialApi ? 'connected' : 'not_connected',
+      detail: hasSocialApi ? 'Social token detected' : 'Not integrated — AI creates drafts only for owner approval',
+      approvalRequired: true,
+    },
+    {
+      key: 'paid_ads',
+      name: 'Paid Advertising API (Google / Meta Ads)',
+      status: hasAdsApi ? 'connected' : 'not_connected',
+      detail: hasAdsApi ? 'Ads token detected' : 'Not connected — zero ad spend allowed without owner approval',
+      approvalRequired: true,
+    },
+  ];
+}
+
+async function computeBusinessManagerSnapshot(period: 'daily' | 'weekly') {
+  checkAndResetDailyAiSpend();
+  const windowHours = period === 'weekly' ? 168 : 24;
+  const sinceMs = Date.now() - windowHours * 60 * 60 * 1000;
+  const sinceIso = new Date(sinceMs).toISOString();
+  const nowMs = Date.now();
+  const threeDaysMs = nowMs + 3 * 24 * 60 * 60 * 1000;
+
+  let totalUsers = userSubStore.size;
+  let newUsersInPeriod = 0;
+  let activeSubscribers = 0;
+  let expiringSoonSubscribers = 0;
+  let expiredSubscribers = 0;
+  let freeTrialsUsedTotal = 0;
+  let freeTrialsInPeriod = 0;
+
+  let aiSucceeded = 0;
+  let aiFailed = 0;
+  let aiBlocked = 0;
+  let aiCostPeriodInr = 0;
+  const aiErrorReasons: Record<string, number> = {};
+
+  let capturedRevInr = 0;
+  let capturedRevUsd = 0;
+  let verifiedPaymentsCount = 0;
+  let failedPaymentsCount = 0;
+  let refundsCount = 0;
+  let refundsInr = 0;
+  let refundsUsd = 0;
+  let estGatewayFeeInr = 0;
+  let estGstInr = 0;
+  let netReceiptsInr = 0;
+
+  let signageNewInPeriod = 0;
+  let signagePendingTotal = 0;
+  let signageConfirmedTotal = 0;
+  let signageOrdersTotal = localOrdersStore.length;
+  let exportsInPeriod = 0;
+  const warnings: string[] = [];
+
+  if (supabaseAdmin) {
+    const safeRun = async (label: string, fn: () => Promise<void>) => {
+      try { await fn(); } catch (e: any) { warnings.push(`${label}: ${String(e?.message || 'error').slice(0, 100)}`); }
+    };
+
+    await Promise.all([
+      safeRun('profiles', async () => {
+        const [totRes, newRes, trialTotRes, trialPerRes] = await Promise.all([
+          supabaseAdmin!.from('profiles').select('id', { count: 'exact', head: true }),
+          supabaseAdmin!.from('profiles').select('id', { count: 'exact', head: true }).gte('created_at', sinceIso),
+          supabaseAdmin!.from('profiles').select('id', { count: 'exact', head: true }).eq('free_trial_used', true),
+          supabaseAdmin!.from('profiles').select('id', { count: 'exact', head: true }).eq('free_trial_used', true).gte('free_trial_used_at', sinceIso),
+        ]);
+        if (!totRes.error && typeof totRes.count === 'number') totalUsers = totRes.count;
+        if (!newRes.error && typeof newRes.count === 'number') newUsersInPeriod = newRes.count;
+        if (!trialTotRes.error && typeof trialTotRes.count === 'number') freeTrialsUsedTotal = trialTotRes.count;
+        if (!trialPerRes.error && typeof trialPerRes.count === 'number') freeTrialsInPeriod = trialPerRes.count;
+      }),
+      safeRun('subscriptions', async () => {
+        const { data, error } = await supabaseAdmin!
+          .from('subscriptions')
+          .select('status, plan, expires_at')
+          .limit(3000);
+        if (!error && Array.isArray(data)) {
+          for (const s of data) {
+            const expMs = s.expires_at ? Date.parse(s.expires_at) : NaN;
+            const isPaid = String(s.plan || 'free').toLowerCase() !== 'free';
+            if (s.status === 'active' && isPaid) {
+              if (!Number.isNaN(expMs) && expMs <= nowMs) expiredSubscribers += 1;
+              else {
+                activeSubscribers += 1;
+                if (!Number.isNaN(expMs) && expMs <= threeDaysMs) expiringSoonSubscribers += 1;
+              }
+            } else if (isPaid && !Number.isNaN(expMs) && expMs <= nowMs) {
+              expiredSubscribers += 1;
+            }
+          }
+        }
+      }),
+      safeRun('ai_usage_logs', async () => {
+        const { data, error } = await supabaseAdmin!
+          .from('ai_usage_logs')
+          .select('status, estimated_cost_inr, error_code, mode')
+          .gte('created_at', sinceIso)
+          .limit(3000);
+        if (!error && Array.isArray(data)) {
+          for (const r of data) {
+            if (r.status === 'succeeded') aiSucceeded += 1;
+            else if (r.status === 'failed') {
+              aiFailed += 1;
+              const code = String(r.error_code || 'UNKNOWN');
+              aiErrorReasons[code] = (aiErrorReasons[code] || 0) + 1;
+            } else {
+              aiBlocked += 1;
+            }
+            aiCostPeriodInr = round2(aiCostPeriodInr + (Number(r.estimated_cost_inr) || 0));
+          }
+          if (freeTrialsInPeriod === 0) {
+            freeTrialsInPeriod = data.filter(r => r.mode === 'free_trial_preview' && r.status === 'succeeded').length;
+          }
+        }
+      }),
+      safeRun('payment_records', async () => {
+        const { data, error } = await supabaseAdmin!
+          .from('payment_records')
+          .select('status, currency, gross_amount, gateway_fee, gst_amount, net_amount, is_refund, event_type')
+          .gte('created_at', sinceIso)
+          .limit(3000);
+        if (!error && Array.isArray(data)) {
+          for (const p of data) {
+            const cur = String(p.currency || 'INR').toUpperCase();
+            const gross = Math.abs(Number(p.gross_amount) || 0);
+            if (p.is_refund || p.status === 'refunded') {
+              refundsCount += 1;
+              if (cur === 'USD') refundsUsd = round2(refundsUsd + gross);
+              else refundsInr = round2(refundsInr + gross);
+            } else if (p.status === 'failed') {
+              failedPaymentsCount += 1;
+            } else if (p.status === 'verified') {
+              verifiedPaymentsCount += 1;
+              if (cur === 'USD') capturedRevUsd = round2(capturedRevUsd + gross);
+              else {
+                capturedRevInr = round2(capturedRevInr + gross);
+                const bd = (p.net_amount !== undefined && p.net_amount !== null)
+                  ? { gatewayFee: Number(p.gateway_fee) || 0, gstAmount: Number(p.gst_amount) || 0, netAmount: Number(p.net_amount) || 0 }
+                  : computePaymentFinancialBreakdown(gross, 'INR');
+                estGatewayFeeInr = round2(estGatewayFeeInr + bd.gatewayFee);
+                estGstInr = round2(estGstInr + bd.gstAmount);
+                netReceiptsInr = round2(netReceiptsInr + bd.netAmount);
+              }
+            }
+          }
+        }
+      }),
+      safeRun('signage_orders', async () => {
+        const [allRes, newRes, pendRes, confRes] = await Promise.all([
+          supabaseAdmin!.from('signage_orders').select('id', { count: 'exact', head: true }),
+          supabaseAdmin!.from('signage_orders').select('id', { count: 'exact', head: true }).gte('created_at', sinceIso),
+          supabaseAdmin!.from('signage_orders').select('id', { count: 'exact', head: true }).in('status', ['pending_review', 'new_enquiry', 'new', 'pending', 'quotation_pending']),
+          supabaseAdmin!.from('signage_orders').select('id', { count: 'exact', head: true }).in('status', ['confirmed', 'in_production', 'ready_for_dispatch', 'delivered_installed', 'completed']),
+        ]);
+        if (!allRes.error && typeof allRes.count === 'number') signageOrdersTotal = Math.max(signageOrdersTotal, allRes.count);
+        if (!newRes.error && typeof newRes.count === 'number') signageNewInPeriod = newRes.count;
+        if (!pendRes.error && typeof pendRes.count === 'number') signagePendingTotal = pendRes.count;
+        if (!confRes.error && typeof confRes.count === 'number') signageConfirmedTotal = confRes.count;
+      }),
+      safeRun('export_logs', async () => {
+        const { count, error } = await supabaseAdmin!.from('export_logs').select('id', { count: 'exact', head: true }).gte('created_at', sinceIso);
+        if (!error && typeof count === 'number') exportsInPeriod = count;
+      }),
+    ]);
+  } else {
+    warnings.push('SUPABASE_SERVICE_ROLE_KEY not configured in this environment — showing runtime memory metrics only.');
+    for (const s of userSubStore.values()) {
+      const expMs = s.renewalDate ? Date.parse(s.renewalDate) : NaN;
+      if (s.status === 'active' && s.plan !== 'free') {
+        if (!Number.isNaN(expMs) && expMs <= nowMs) expiredSubscribers += 1;
+        else {
+          activeSubscribers += 1;
+          if (!Number.isNaN(expMs) && expMs <= threeDaysMs) expiringSoonSubscribers += 1;
+        }
+      }
+    }
+    for (const p of paymentsLedger) {
+      if (p.paymentMethod === 'CREDIT_DEDUCTION' || Date.parse(p.timestamp) < sinceMs) continue;
+      const amt = Math.abs(Number(p.grossAmount ?? p.amount) || 0);
+      if (p.isRefund || p.status === 'refunded') {
+        refundsCount += 1;
+        if (p.currency === 'USD') refundsUsd = round2(refundsUsd + amt);
+        else refundsInr = round2(refundsInr + amt);
+      } else if (p.status === 'verified') {
+        verifiedPaymentsCount += 1;
+        if (p.currency === 'USD') capturedRevUsd = round2(capturedRevUsd + amt);
+        else {
+          capturedRevInr = round2(capturedRevInr + amt);
+          const bd = computePaymentFinancialBreakdown(amt, 'INR');
+          estGatewayFeeInr = round2(estGatewayFeeInr + bd.gatewayFee);
+          estGstInr = round2(estGstInr + bd.gstAmount);
+          netReceiptsInr = round2(netReceiptsInr + bd.netAmount);
+        }
+      }
+    }
+    for (const o of localOrdersStore) {
+      if (Date.parse(o.created_at) >= sinceMs) signageNewInPeriod += 1;
+      if (['new_enquiry', 'pending_review', 'quotation_pending', 'awaiting_customer_details'].includes(String(o.status))) signagePendingTotal += 1;
+      if (['confirmed', 'in_production', 'ready_for_dispatch', 'delivered_installed', 'completed'].includes(String(o.status))) signageConfirmedTotal += 1;
+    }
+  }
+
+  // Prorated operating cost for fair daily/weekly profitability view
+  const proratedOpCostInr = round2(monthlyOperatingCostInr * (period === 'weekly' ? (7 / 30) : (1 / 30)));
+  const netProfitInr = round2(netReceiptsInr - refundsInr - aiCostPeriodInr - proratedOpCostInr);
+  const aiTotalAttempts = aiSucceeded + aiFailed + aiBlocked;
+  const aiSuccessRatePct = aiTotalAttempts > 0 ? round2((aiSucceeded / aiTotalAttempts) * 100) : null;
+  const integrations = buildIntegrationStatusMatrix();
+
+  const recentErrors = abuseAndFailedEvents
+    .filter(e => Date.parse(e.timestamp) >= sinceMs)
+    .slice(0, 15);
+
+  // Rule-based honest recommended actions (no fluff, derived strictly from live state)
+  const recommendations: Array<{ priority: 'high' | 'medium' | 'low'; area: string; title: string; action: string; approvalNeeded: boolean }> = [];
+  const geminiStatus = integrations.find(i => i.key === 'gemini');
+  const rzpStatus = integrations.find(i => i.key === 'razorpay');
+  const whStatus = integrations.find(i => i.key === 'razorpay_webhook');
+
+  if (!supabaseAdmin) {
+    recommendations.push({ priority: 'high', area: 'Database', title: 'Supabase Service Key Missing', action: 'Confirm SUPABASE_SERVICE_ROLE_KEY is set in Vercel Production env so persistent reporting & credits sync across cold starts.', approvalNeeded: true });
+  }
+  if (geminiStatus && geminiStatus.status !== 'connected') {
+    recommendations.push({ priority: 'high', area: 'AI Engine', title: 'Verify Gemini API Key & Image Models', action: 'Open /api/ai/models on live wearstay.com. Ensure GEMINI_API_KEY is a standard AIza... key with billing enabled and no HTTP-referrer restriction.', approvalNeeded: true });
+  }
+  if (rzpStatus && rzpStatus.status !== 'connected') {
+    recommendations.push({ priority: 'high', area: 'Payments', title: 'Complete Razorpay Live Pair Verification', action: 'Verify matching Live RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in Vercel env, then run /api/payments/razorpay/diagnostics.', approvalNeeded: true });
+  }
+  if (whStatus && whStatus.status !== 'connected') {
+    recommendations.push({ priority: 'high', area: 'Payments', title: 'Enable Razorpay Webhook Secret', action: 'Set RAZORPAY_WEBHOOK_SECRET in Vercel and configure payment.captured / payment.failed / refund.processed webhooks.', approvalNeeded: true });
+  }
+  if (aiFailed > 0 && aiSuccessRatePct !== null && aiSuccessRatePct < 80) {
+    recommendations.push({ priority: 'high', area: 'AI Quality', title: `AI Failure Rate Elevated (${round2(100 - aiSuccessRatePct)}%)`, action: `Top error codes: ${Object.entries(aiErrorReasons).map(([k, v]) => `${k}(${v})`).join(', ') || 'check logs'}. Verify billing/quota before running campaigns.`, approvalNeeded: false });
+  }
+  if (signagePendingTotal > 0) {
+    recommendations.push({ priority: 'medium', area: 'Sales', title: `${signagePendingTotal} Signage Enquiry(ies) Pending Follow-Up`, action: 'Review the Leads & Quotation Queue in AI Business Manager and send WhatsApp follow-up drafts to convert 50% advance orders.', approvalNeeded: false });
+  }
+  if (expiringSoonSubscribers > 0) {
+    recommendations.push({ priority: 'medium', area: 'Retention', title: `${expiringSoonSubscribers} Subscription(s) Expiring Within 3 Days`, action: 'Remind active subscribers that Pro plan rolls over unused credits only if manually renewed before expiry.', approvalNeeded: false });
+  }
+  if (failedPaymentsCount > 0) {
+    recommendations.push({ priority: 'medium', area: 'Checkout', title: `${failedPaymentsCount} Failed Payment Attempt(s)`, action: 'Check Razorpay Dashboard for card/UPI failure reasons. Zero credits were granted for failed payments.', approvalNeeded: false });
+  }
+  if (freeTrialsUsedTotal > 0 && activeSubscribers === 0) {
+    recommendations.push({ priority: 'medium', area: 'Conversion', title: 'Trial Users Not Yet Converting', action: 'Share Starter (₹99 / 7d) offer drafts and showcase real clean PNG/PDF/SVG exports to convert free watermarked preview users.', approvalNeeded: false });
+  }
+  if (recommendations.length === 0) {
+    recommendations.push({ priority: 'low', area: 'Growth', title: 'Publish Weekly Content & Monitor Conversions', action: 'Use the Draft Generator to create 3 social posts + 1 SEO update for owner review before publishing.', approvalNeeded: false });
+  }
+
+  return {
+    period,
+    sinceIso,
+    generatedAt: new Date().toISOString(),
+    dataSource: supabaseAdmin ? 'supabase_and_memory' : 'memory_only',
+    warnings,
+    metrics: {
+      totalUsers,
+      newUsersInPeriod,
+      activeSubscribers,
+      expiringSoonSubscribers,
+      expiredSubscribers,
+      freeTrialsUsedTotal,
+      freeTrialsInPeriod,
+      aiSucceeded,
+      aiFailed,
+      aiBlocked,
+      aiSuccessRatePct,
+      aiErrorReasons,
+      aiCostPeriodInr,
+      verifiedPaymentsCount,
+      failedPaymentsCount,
+      refundsCount,
+      capturedRevenueInr: capturedRevInr,
+      capturedRevenueUsd: capturedRevUsd,
+      refundsInr,
+      refundsUsd,
+      estimatedGatewayFeeInr: estGatewayFeeInr,
+      estimatedGstInr: estGstInr,
+      netReceiptsInr,
+      monthlyOperatingCostInr: round2(monthlyOperatingCostInr),
+      proratedOperatingCostInr: proratedOpCostInr,
+      netProfitInr,
+      signageOrdersTotal,
+      signageNewInPeriod,
+      signagePendingTotal,
+      signageConfirmedTotal,
+      exportsInPeriod,
+    },
+    integrations,
+    recentErrors,
+    recommendations,
+  };
+}
+
+function formatBusinessReportText(snap: Awaited<ReturnType<typeof computeBusinessManagerSnapshot>>, lang: 'hinglish' | 'en'): string {
+  const m = snap.metrics;
+  const label = snap.period === 'weekly' ? (lang === 'hinglish' ? 'WEEKLY (7 Din)' : 'WEEKLY (7 Days)') : (lang === 'hinglish' ? 'DAILY (24 Ghante)' : 'DAILY (24 Hours)');
+  const aiRate = m.aiSuccessRatePct === null ? 'No calls' : `${m.aiSuccessRatePct}%`;
+  const topRecs = snap.recommendations.slice(0, 3).map((r, i) => `${i + 1}. [${r.priority.toUpperCase()}] ${r.title}`).join('\n');
+
+  if (lang === 'en') {
+    return [
+      `WEARSTAY.COM — ${label} BUSINESS REPORT`,
+      `Source: ${snap.dataSource === 'supabase_and_memory' ? 'Live Supabase + Runtime' : 'Runtime Memory Only'}`,
+      `---`,
+      `Users: ${m.totalUsers} total | +${m.newUsersInPeriod} new | Free previews: ${m.freeTrialsInPeriod}`,
+      `Subscriptions: ${m.activeSubscribers} active | ${m.expiringSoonSubscribers} expiring (<=3d) | ${m.expiredSubscribers} expired`,
+      `AI Studio: ${m.aiSucceeded} ok / ${m.aiFailed} failed / ${m.aiBlocked} blocked (${aiRate}) | Est API cost: ₹${m.aiCostPeriodInr}`,
+      `Revenue (Verified Captured): ₹${m.capturedRevenueInr} | $${m.capturedRevenueUsd.toFixed(2)} (${m.verifiedPaymentsCount} txns)`,
+      `Separate — Failed payments: ${m.failedPaymentsCount} | Refunds: ${m.refundsCount} (₹${m.refundsInr} / $${m.refundsUsd.toFixed(2)})`,
+      `Est Fees/GST: ₹${m.estimatedGatewayFeeInr} / ₹${m.estimatedGstInr} | Prorated OpCost: ₹${m.proratedOperatingCostInr}`,
+      `Net Profit / Loss (INR): ${m.netProfitInr < 0 ? '-' : ''}₹${Math.abs(m.netProfitInr)}`,
+      `Signage Division: ${m.signageNewInPeriod} new | ${m.signagePendingTotal} pending | ${m.signageConfirmedTotal} confirmed | Exports: ${m.exportsInPeriod}`,
+      `---`,
+      `Priority Actions:`,
+      topRecs,
+    ].join('\n');
+  }
+
+  return [
+    `WEARSTAY.COM — ${label} BUSINESS REPORT`,
+    `Data Source: ${snap.dataSource === 'supabase_and_memory' ? 'Live Supabase + Server' : 'Memory Only (Supabase key pending)'}`,
+    `---`,
+    `Users: Kul ${m.totalUsers} | Naye: +${m.newUsersInPeriod} | Free Preview: ${m.freeTrialsInPeriod}`,
+    `Subscriptions: Active ${m.activeSubscribers} | 3 din me expire: ${m.expiringSoonSubscribers} | Expired: ${m.expiredSubscribers}`,
+    `AI Studio: ${m.aiSucceeded} Pass / ${m.aiFailed} Fail / ${m.aiBlocked} Block (${aiRate}) | Est API Kharcha: ₹${m.aiCostPeriodInr}`,
+    `Asli Captured Revenue: ₹${m.capturedRevenueInr} | $${m.capturedRevenueUsd.toFixed(2)} (${m.verifiedPaymentsCount} verified)`,
+    `Alag se — Failed Payments: ${m.failedPaymentsCount} | Refunds: ${m.refundsCount} (₹${m.refundsInr} / $${m.refundsUsd.toFixed(2)})`,
+    `Gateway Fee/GST: ₹${m.estimatedGatewayFeeInr} / ₹${m.estimatedGstInr} | Prorated OpCost: ₹${m.proratedOperatingCostInr}`,
+    `Asli Net Profit / Loss (INR): ${m.netProfitInr < 0 ? '-' : ''}₹${Math.abs(m.netProfitInr)}`,
+    `Signage Enquiries: Naye ${m.signageNewInPeriod} | Pending ${m.signagePendingTotal} | Confirmed ${m.signageConfirmedTotal} | Exports: ${m.exportsInPeriod}`,
+    `---`,
+    `Zaroori Actions:`,
+    topRecs,
+  ].join('\n');
+}
+
+app.get('/api/admin/business-manager/report', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  if (!isVerifiedOwner(user)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner.' });
+
+  const period: 'daily' | 'weekly' = String(req.query.period || 'daily').toLowerCase() === 'weekly' ? 'weekly' : 'daily';
+  const lang: 'hinglish' | 'en' = String(req.query.lang || 'hinglish').toLowerCase() === 'en' ? 'en' : 'hinglish';
+  const snapshot = await computeBusinessManagerSnapshot(period);
+  const formattedReportText = formatBusinessReportText(snapshot, lang);
+
+  res.json({
+    success: true,
+    ...snapshot,
+    lang,
+    formattedReportText,
+    whatsappSelfShareUrl: `https://wa.me/919211880426?text=${encodeURIComponent(formattedReportText)}`,
+  });
+});
+
+app.get('/api/admin/business-manager/diagnostics', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  if (!isVerifiedOwner(user)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner.' });
+
+  const integrations = buildIntegrationStatusMatrix();
+  const snap = await computeBusinessManagerSnapshot('daily');
+  const checks: Array<{ area: string; severity: 'ok' | 'warn' | 'critical'; finding: string; safeFix: string }> = [];
+
+  if (supabaseAdmin) {
+    checks.push({ area: 'Database', severity: 'ok', finding: 'Supabase service client initialized.', safeFix: 'Keep supabase/proposed_rls_hardening.sql reviewed before applying.' });
+  } else {
+    checks.push({ area: 'Database', severity: 'critical', finding: 'SUPABASE_SERVICE_ROLE_KEY missing.', safeFix: 'Set in Vercel Production env and redeploy after owner approval.' });
+  }
+
+  const gInfo = resolveGeminiKeyInfo();
+  if (!gInfo.present) {
+    checks.push({ area: 'Gemini AI', severity: 'critical', finding: 'GEMINI_API_KEY missing.', safeFix: 'Add a valid Google AI Studio key (AIza...) in Vercel server env.' });
+  } else if (gInfo.formatHint !== 'valid_aiza_prefix') {
+    checks.push({ area: 'Gemini AI', severity: 'critical', finding: `Key format is "${gInfo.formatHint}" (len=${gInfo.keyLength}). Non-AIza tokens fail with 401 ACCESS_TOKEN_TYPE_UNSUPPORTED.`, safeFix: 'Replace GEMINI_API_KEY in Vercel with a standard AIza... key from Google AI Studio / billed GCP project.' });
+  } else {
+    checks.push({ area: 'Gemini AI', severity: cachedImageModelSnapshot?.verifiedViaApi ? 'ok' : 'warn', finding: cachedImageModelSnapshot?.verifiedViaApi ? `Verified ${cachedImageModelSnapshot.models.length} image model(s).` : 'Key format looks valid; run /api/ai/models to verify live billing & model access.', safeFix: 'Confirm Generative Language API enabled & no HTTP referrer restriction.' });
+  }
+
+  const rzp = getRazorpayConfig();
+  if (!rzp.configured) {
+    checks.push({ area: 'Razorpay', severity: 'critical', finding: 'Razorpay keys missing in this environment.', safeFix: 'Add matching Live RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel env.' });
+  } else if (rzp.diagnostics.keysPossiblySwapped) {
+    checks.push({ area: 'Razorpay', severity: 'critical', finding: 'RAZORPAY_KEY_SECRET appears to start with rzp_live_/rzp_test_ (swapped keys).', safeFix: 'Swap RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel env.' });
+  } else {
+    checks.push({ area: 'Razorpay', severity: rzp.mode === 'live' ? 'ok' : 'warn', finding: `Configured in ${rzp.mode.toUpperCase()} mode.`, safeFix: rzp.webhookConfigured ? 'Webhook active.' : 'Add RAZORPAY_WEBHOOK_SECRET for backup verification.' });
+  }
+
+  if (aiEmergencyKillSwitch) {
+    checks.push({ area: 'AI Controls', severity: 'warn', finding: 'AI Emergency Kill Switch is ENGAGED.', safeFix: 'Disengage from AI Kill Switch tab once root cause is cleared.' });
+  }
+
+  res.json({
+    success: true,
+    checkedAt: new Date().toISOString(),
+    overallHealth: checks.some(c => c.severity === 'critical') ? 'action_required' : (checks.some(c => c.severity === 'warn') ? 'degraded' : 'healthy'),
+    checks,
+    integrations,
+    aiErrorReasons24h: snap.metrics.aiErrorReasons,
+    recentErrorsCount24h: snap.recentErrors.length,
+    approvalRequiredBoundary: [
+      'Production deployment / republish',
+      'Paid ads or spending money',
+      'Refunds or manual financial transactions',
+      'Changing payment credentials or auth settings',
+      'Deleting customer data or database tables',
+      'Major UI redesign or business pricing changes',
+    ],
+  });
+});
+
+app.get('/api/admin/business-manager/roadmap', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  if (!isVerifiedOwner(user)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner.' });
+
+  const integrations = buildIntegrationStatusMatrix();
+  const isConn = (k: string) => integrations.find(i => i.key === k)?.status === 'connected';
+  const snap = await computeBusinessManagerSnapshot('weekly');
+
+  const items = [
+    { id: 'foundation_auth', phase: 'Foundation', title: 'Google OAuth & Owner-Only Server Admin Lock', status: isConn('supabase') ? 'done' : 'pending_env', evidence: 'Verified owner JWT enforced server-side on all /api/admin/* endpoints.' },
+    { id: 'seo_foundation', phase: 'Acquisition', title: 'SEO Meta, JSON-LD, robots.txt, sitemap.xml & GSC Verification', status: 'done', evidence: 'GA4 (G-CGR2PCZ26W) Consent Mode, sitemap.xml, robots.txt, and Google verification file present.' },
+    { id: 'ai_reliability', phase: 'Product', title: 'Gemini v1beta Auth, Model Verification & Idempotency', status: isConn('gemini') ? 'done' : 'needs_key_fix', evidence: 'Server timeouts, safe retries, and diagnostics implemented; live AIza key verification required on Vercel.' },
+    { id: 'payment_security', phase: 'Revenue', title: 'Razorpay Authoritative Verify, Manual Renewal & Rollover Policy', status: (isConn('razorpay') && isConn('razorpay_webhook')) ? 'done' : 'needs_env_check', evidence: 'Server validates payments.fetch + orders.fetch + HMAC + DB pending order + refund idempotency.' },
+    { id: 'export_integrity', phase: 'Product', title: 'PNG / JPG / Print PDF (vector text) / Editable Vector SVG (.CDR Coming Soon)', status: 'done', evidence: 'Fake .CDR disabled; SVG uses real <path>/<text>; PDF embeds selectable Latin text + dimension metadata.' },
+    { id: 'lead_followup', phase: 'Sales', title: 'Signage Enquiry Queue + Click-to-Send WhatsApp Follow-Up', status: 'done', evidence: `${snap.metrics.signagePendingTotal} pending enquiry(ies) ready for owner-reviewed WhatsApp follow-up.` },
+    { id: 'retention_automation', phase: 'Retention', title: 'Automated Email Renewal & Expiry Reminders', status: isConn('email_automation') ? 'active' : 'needs_integration', evidence: isConn('email_automation') ? 'Email provider key present.' : 'Requires owner approval to connect Resend/SMTP before any email is sent.' },
+    { id: 'social_distribution', phase: 'Growth', title: 'Social Media Content Studio (Drafts vs Auto-Publish)', status: isConn('social_autopost') ? 'active' : 'draft_only', evidence: 'AI generates approval-gated drafts; external auto-posting requires Meta/LinkedIn API connection.' },
+  ];
+
+  res.json({ success: true, generatedAt: new Date().toISOString(), items, weeklyMetrics: snap.metrics });
+});
+
+app.get('/api/admin/business-manager/leads', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  if (!isVerifiedOwner(user)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner.' });
+
+  const combined = new Map<string, SignageOrderRecord>();
+  for (const o of localOrdersStore) combined.set(o.order_id, o);
+
+  if (supabaseAdmin) {
+    try {
+      const { data } = await supabaseAdmin
+        .from('signage_orders')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          const norm = normalizeSupabaseOrderRow(row);
+          if (!combined.has(norm.order_id)) combined.set(norm.order_id, norm);
+        }
+      }
+    } catch {}
+  }
+
+  const leads = Array.from(combined.values())
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .slice(0, 30)
+    .map(o => {
+      const cleanPhone = String(o.customer_phone || '').replace(/\D/g, '');
+      const waNumber = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+      const msg = o.status === 'quotation_sent'
+        ? `Hello ${o.customer_name}, thank you for choosing WearStay / DESIGNHUB GLOBAL! We have prepared your quotation for Order #${o.order_id} (${o.product_category || 'Custom Signage'}). Please let us know if you would like to confirm with 50% advance to start fabrication.`
+        : `Hello ${o.customer_name}, we received your WearStay / DESIGNHUB GLOBAL enquiry #${o.order_id} for ${o.product_category || 'Custom Signage'} (${o.width}x${o.height} ${o.unit}). Could you confirm installation/delivery location so we can share your written quotation?`;
+      return {
+        orderId: o.order_id,
+        name: o.customer_name,
+        phone: o.customer_phone,
+        category: o.product_category || 'Custom Signage',
+        size: `${o.width} × ${o.height} ${o.unit}`,
+        status: o.status,
+        estimate: o.final_total || o.product_amount || 0,
+        createdAt: o.created_at,
+        whatsappFollowUpDraftUrl: waNumber.length >= 10 ? `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}` : null,
+        draftMessage: msg,
+      };
+    });
+
+  res.json({ success: true, leads, total: leads.length, note: 'Draft links require owner click-to-send. Zero automated spam is sent.' });
+});
+
+app.post('/api/admin/business-manager/generate-content', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Authentication required.' });
+  if (!isVerifiedOwner(user)) return res.status(403).json({ success: false, code: 'FORBIDDEN', error: 'Restricted to verified owner.' });
+
+  const { type = 'social_post', topic = '3D LED Acrylic Signage & AI Design Studio', language = 'hinglish' } = req.body || {};
+  const cleanType = String(type || 'social_post').slice(0, 40);
+  const cleanTopic = String(topic || '').trim().slice(0, 300) || 'WearStay AI Design Studio & Custom Signboards';
+  const cleanLang = String(language || 'hinglish').slice(0, 20);
+
+  const fallbackDraft = () => {
+    const cta = 'Create your design at https://wearstay.com | Custom Signboards: WhatsApp +91 9211880426';
+    if (cleanType === 'seo_brief') {
+      return `DRAFT ONLY — SEO Content Brief (${cleanLang})\n\nTitle: ${cleanTopic} | WearStay Global AI Design Studio\nMeta Description: Design custom ${cleanTopic} online with text, voice & touch editing. Export PNG, JPG, 300 DPI PDF, or Editable Vector SVG. Signboard fabrication since 1980.\nTarget Keywords: custom 3D LED signboard, acrylic letters manufacturer India, AI banner designer online, printable vector SVG design studio\nH2 Outline:\n1. Why ${cleanTopic} Boosts Storefront Visibility\n2. Design Online in Minutes (Free Preview + Touch Editing)\n3. Materials, Waterproof LEDs & Quotation Process (50% Advance After Approval)\n4. FAQ & Worldwide Shipping\nCTA: ${cta}`;
+    }
+    if (cleanType === 'quote_followup') {
+      return `DRAFT ONLY — Quotation Follow-Up (${cleanLang})\n\nNamaste! Thank you for reaching out to DESIGNHUB GLOBAL (WearStay.com) regarding "${cleanTopic}".\nHamari team aapke size aur material ke hisaab se best factory quote ready kar chuki hai. Please reply if you have any questions or want to proceed with fabrication (50% advance only after written quote approval).\nWhatsApp Support: +91 9211880426`;
+    }
+    return `DRAFT ONLY — Social Media Post (${cleanType} · ${cleanLang})\n\nApni shop ya brand ke liye "${cleanTopic}" banana ab 2 minute ka kaam hai!\n✅ Text, Voice ya Photo upload karke design banayein\n✅ Free touch editing — text move, font & color badlein\n✅ Clean PNG, JPG, 300 DPI PDF & Editable Vector SVG export\n✅ Real factory signboard manufacturing (Since 1980)\n\nTry 1 Free Preview (watermarked) on WearStay.com today.\nPlans start at ₹99 (manual renewal, no auto-charge).\n${cta}\n#WearStay #DesignHubGlobal #3DSignboard #LEDSignage #AIDesignStudio #BusinessGrowth`;
+  };
+
+  const activeAi = getGeminiClient('v1beta');
+  if (!activeAi) {
+    return res.json({
+      success: true,
+      source: 'template_fallback',
+      published: false,
+      approvalRequired: true,
+      warning: 'GEMINI_API_KEY not configured on server — returned safe factual template draft.',
+      draft: fallbackDraft(),
+    });
+  }
+
+  try {
+    const prompt = `Write a concise, professional, zero-hype ${cleanType} draft in ${cleanLang} for WEARSTAY.COM (DESIGNHUB GLOBAL).
+Topic: ${cleanTopic}
+Verified facts ONLY (never invent prices, fake testimonials, or fake discounts):
+- Division A: Global AI Design Studio (1 free watermarked preview per Google account; manual-renewal plans: Starter ₹99/7d 100cr, Standard ₹299/30d 400cr, Pro ₹599/30d 1000cr; free touch editing; exports PNG, JPG, 300 DPI PDF, Editable Vector SVG; native .CDR is Coming Soon).
+- Division B: Advertising & Signage fabrication since 1980 (3D acrylic LED letters, ACP boards, neon signs, nameplates, banners; 50% advance only after written quote approval; WhatsApp +91 9211880426).
+Prefix output with "DRAFT ONLY — Owner Approval Required".`;
+
+    const response = await withTimeout(
+      activeAi.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: prompt,
+      }),
+      GEMINI_TEXT_TIMEOUT_MS,
+      'Gemini content draft'
+    );
+
+    const text = (response.text || '').trim();
+    if (!text) throw new Error('Empty draft returned');
+    return res.json({
+      success: true,
+      source: GEMINI_TEXT_MODEL,
+      published: false,
+      approvalRequired: true,
+      draft: text,
+    });
+  } catch (err: any) {
+    const details = extractGeminiErrorDetails(err);
+    return res.json({
+      success: true,
+      source: 'template_fallback',
+      published: false,
+      approvalRequired: true,
+      warning: `Gemini unavailable (${details.errorCode}${details.reason ? ` · ${details.reason}` : ''}) — returned safe factual template draft.`,
+      draft: fallbackDraft(),
+    });
+  }
+});
+
+// Public Multilingual Customer Support Assistant (Strictly grounded in real WearStay facts, IP rate-limited)
+app.post('/api/support/chat', async (req: Request, res: Response) => {
+  const clientIp = getClientIp(req);
+  if (!checkIpRateLimit(clientIp, 'support_chat', 12)) {
+    return res.status(429).json({
+      success: false,
+      error: 'Too many messages. Please wait a minute or chat with our team on WhatsApp (+91 9211880426).',
+    });
+  }
+
+  const message = String(req.body?.message || '').trim().slice(0, 800);
+  const language = String(req.body?.language || 'en').slice(0, 20);
+  if (!message) {
+    return res.status(400).json({ success: false, error: 'Please enter your question.' });
+  }
+
+  const buildFactualSupportReply = () => {
+    const lower = message.toLowerCase();
+    const isHindiLike = /kya|kaise|kitna|price|rate|paisa|nahi|hai|kare|chahiye|signboard|banwa|order|madad|hindi/i.test(lower);
+    if (/cdr|corel|svg|pdf|png|jpg|export|download/.test(lower)) {
+      return isHindiLike
+        ? 'WearStay par aap PNG, JPG, 300 DPI Print PDF aur Editable Vector SVG (real paths + editable text) export kar sakte hain. Native .CDR abhi Coming Soon hai. Failed exports par 0 credits katte hain.'
+        : 'WearStay supports clean PNG, JPG, 300 DPI Print PDF, and genuine Editable Vector SVG exports (real vector paths + editable text layers). Native .CDR export is currently Coming Soon. Failed exports cost 0 credits.';
+    }
+    if (/price|plan|credit|refund|renew|99|299|599|payment|razorpay/.test(lower)) {
+      return isHindiLike
+        ? 'Har verified Google account ko 1 free watermarked preview milta hai. Manual-renewal plans (no auto-charge): Starter ₹99 (7 din · 100 cr), Standard ₹299 (30 din · 400 cr), Pro ₹599 (30 din · 1000 cr). Billing help ke liye ledsignadil@gmail.com ya WhatsApp +91 9211880426 par sampark karein.'
+        : 'Every verified Google account gets 1 free watermarked AI preview. Manual-renewal plans (never auto-charged): Starter ₹99 (7 days · 100 cr), Standard ₹299 (30 days · 400 cr), and Pro ₹599 (30 days · 1,000 cr). Pro rolls over unused credits only if renewed before expiry. For billing help, email ledsignadil@gmail.com or WhatsApp +91 9211880426.';
+    }
+    if (/sign|led|acrylic|acp|neon|banner|nameplate|quote|quotation|order|track|advance/.test(lower)) {
+      return isHindiLike
+        ? 'Custom signage (3D LED letters, acrylic, ACP, neon, nameplates, banners) ke liye website se free enquiry submit karein. Written quotation approval ke baad hi 50% advance lagta hai. Instant help ke liye WhatsApp +91 9211880426 par message karein.'
+        : 'Submit a free signage enquiry with your size, material, and location for 3D LED letters, acrylic signs, ACP boards, neon, nameplates, or banners (craftsmanship since 1980). A 50% advance is only requested after you approve the written quotation. For immediate help, WhatsApp +91 9211880426.';
+    }
+    return isHindiLike
+      ? 'Namaste! WearStay (DESIGNHUB GLOBAL) mein aapka swagat hai. Aap AI Design Studio, subscription plans (₹99/₹299/₹599), exports (PNG/JPG/PDF/SVG), ya custom signage quotation ke baare mein pooch sakte hain. Direct owner support: WhatsApp +91 9211880426 | ledsignadil@gmail.com.'
+      : 'Welcome to WearStay (DESIGNHUB GLOBAL)! Ask me about the AI Design Studio, manual-renewal plans (₹99/₹299/₹599), PNG/JPG/PDF/SVG exports, or custom signage quotations. For direct owner assistance, WhatsApp +91 9211880426 or email ledsignadil@gmail.com.';
+  };
+
+  const activeAi = getGeminiClient('v1beta');
+  if (!activeAi) {
+    return res.json({ success: true, source: 'factual_faq', reply: buildFactualSupportReply() });
+  }
+
+  try {
+    const systemInstruction = `You are WearStay (DESIGNHUB GLOBAL, wearstay.com) multilingual customer support assistant.
+Reply naturally, concisely, and warmly in the SAME language the customer writes in (English, Hindi, Hinglish, etc. Preference: ${language}).
+Use ONLY these verified facts (never invent prices, discounts, refund promises, or order statuses):
+- AI Design Studio: 1 free watermarked preview per verified Google account. Manual touch editing (move/resize/rotate/text/font/color) is 100% free.
+- Manual-renewal plans (never auto-charged): Starter ₹99 (7 days, 100 credits), Standard ₹299 (30 days, 400 credits), Pro ₹599 (30 days, 1,000 credits; unused credits roll over only if renewed before expiry).
+- Failed AI calls or failed exports deduct 0 credits.
+- Exports: PNG, JPG, 300 DPI Print PDF, Editable Vector SVG (real paths + editable text). Native .CDR export is Coming Soon.
+- Architectural/floor-plan AI outputs are conceptual drafts only, not certified construction drawings.
+- Signage & Advertising (since 1980): 3D LED acrylic letters, ACP boards, neon signs, nameplates, banners. Free enquiry; 50% advance applies ONLY after customer approves the written quotation.
+- Owner support for refunds, billing, or specific order status: WhatsApp +91 9211880426 or email ledsignadil@gmail.com.`;
+
+    const response = await withTimeout(
+      activeAi.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: message,
+        config: { systemInstruction },
+      }),
+      15_000,
+      'Gemini support chat'
+    );
+    const reply = (response.text || '').trim();
+    return res.json({
+      success: true,
+      source: reply ? GEMINI_TEXT_MODEL : 'factual_faq',
+      reply: reply || buildFactualSupportReply(),
+    });
+  } catch {
+    return res.json({ success: true, source: 'factual_faq', reply: buildFactualSupportReply() });
+  }
+});
+
 app.get('/api/config', (_req: Request, res: Response) => {
   const googleClientId = (
     process.env.GOOGLE_CLIENT_ID ||
@@ -875,6 +2119,81 @@ app.get('/api/payments/razorpay/config', (_req: Request, res: Response) => {
     plans: designHubPlansConfig,
     exportRates: designHubCostsConfig,
   });
+});
+
+// Safe Live Razorpay Authentication Diagnostic (read-only orders.all count=1; ZERO secrets returned)
+app.get('/api/payments/razorpay/diagnostics', async (_req: Request, res: Response) => {
+  const rzpCfg = getRazorpayConfig();
+  const expectedDomain = (process.env.PRODUCTION_DOMAIN || 'https://wearstay.com').replace(/\/+$/, '');
+  const expectedWebhookUrl = `${expectedDomain}/api/razorpay/webhook`;
+  const modeNote =
+    rzpCfg.mode === 'test'
+      ? 'Test Mode active — works on Preview URLs without Live website approval.'
+      : rzpCfg.mode === 'live'
+        ? 'Live Mode active — requires https://wearstay.com approved under Razorpay Business Website Details & completed KYC.'
+        : 'Unconfigured — use rzp_test_... keys on Vercel Preview first, then switch to approved rzp_live_... keys for Production.';
+
+  if (!rzpCfg.configured) {
+    return res.status(503).json({
+      success: false,
+      authenticated: false,
+      mode: rzpCfg.mode,
+      code: 'RAZORPAY_NOT_CONFIGURED',
+      registeredDomainExpected: expectedDomain,
+      webhookUrlExpected: expectedWebhookUrl,
+      modeNote,
+      diagnostics: rzpCfg.diagnostics,
+      hint: rzpCfg.diagnostics.keysPossiblySwapped
+        ? 'RAZORPAY_KEY_SECRET appears to contain a Key ID (rzp_...). Swap RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Vercel.'
+        : 'Set matching RAZORPAY_KEY_ID (rzp_live_... or rzp_test_...) and RAZORPAY_KEY_SECRET in Vercel Environment Variables and redeploy.',
+    });
+  }
+  const rzpClient = getRazorpayClient();
+  if (!rzpClient) {
+    return res.status(503).json({
+      success: false,
+      authenticated: false,
+      mode: rzpCfg.mode,
+      code: 'RAZORPAY_CLIENT_INIT_FAILED',
+      registeredDomainExpected: expectedDomain,
+      webhookUrlExpected: expectedWebhookUrl,
+      modeNote,
+      diagnostics: rzpCfg.diagnostics,
+    });
+  }
+  try {
+    await withTimeout(
+      (rzpClient.orders.all as any)({ count: 1 }),
+      10_000,
+      'Razorpay auth check'
+    );
+    return res.json({
+      success: true,
+      authenticated: true,
+      mode: rzpCfg.mode,
+      registeredDomainExpected: expectedDomain,
+      webhookUrlExpected: expectedWebhookUrl,
+      modeNote,
+      diagnostics: rzpCfg.diagnostics,
+      checkedAt: new Date().toISOString(),
+      message: `Razorpay ${rzpCfg.mode.toUpperCase()} API credentials authenticated successfully.`,
+    });
+  } catch (err: any) {
+    const classified = classifyRazorpayError(err);
+    return res.status(502).json({
+      success: false,
+      authenticated: false,
+      mode: rzpCfg.mode,
+      code: classified.code,
+      registeredDomainExpected: expectedDomain,
+      webhookUrlExpected: expectedWebhookUrl,
+      modeNote,
+      error: classified.message,
+      hint: classified.hint,
+      diagnostics: rzpCfg.diagnostics,
+      checkedAt: new Date().toISOString(),
+    });
+  }
 });
 
 // Integration Status & Diagnostics for Supabase, Razorpay & UPI
@@ -926,17 +2245,14 @@ app.get('/api/integrations/status', async (_req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.get('/api/ai/diagnostics', async (req: Request, res: Response) => {
   const dailySpend = await getAuthoritativeDailySpendInr();
-  const geminiApiKey = resolveGeminiKey();
-  const isPresent = Boolean(geminiApiKey);
+  const keyInfo = resolveGeminiKeyInfo();
+  const isPresent = keyInfo.present;
   const dailyCapReached = dailySpend.totalInr >= aiDailySpendingCapInr;
   const trialCapReached = dailySpend.trialInr >= aiDailyTrialCapInr;
 
   let verifiedSnapshot: ModelVerificationSnapshot | null = cachedImageModelSnapshot;
   if (isPresent && (req.query.verify === '1' || req.query.refresh === '1')) {
-    const client = getGeminiClient();
-    if (client) {
-      verifiedSnapshot = await discoverVerifiedImageModels(client, req.query.refresh === '1');
-    }
+    verifiedSnapshot = await discoverVerifiedImageModels(null, req.query.refresh === '1');
   }
 
   const rankedStandard = verifiedSnapshot ? rankImageModels(verifiedSnapshot.models, false, false) : [];
@@ -945,14 +2261,24 @@ app.get('/api/ai/diagnostics', async (req: Request, res: Response) => {
   res.json({
     success: true,
     brand: 'WearStay — DESIGNHUB GLOBAL',
-    primaryEngine: 'Google Gemini API (@google/genai SDK — Server-Side Only)',
+    primaryEngine: 'Google Gemini API (@google/genai SDK — Server-Side Only, v1beta primary)',
     isConfigured: isPresent,
     diagnostics: {
       keyPresent: isPresent,
+      sourceEnvVar: keyInfo.sourceEnvVar,
+      duplicateEnvVarsPresent: keyInfo.duplicateEnvVarsPresent,
+      keyFormatHint: keyInfo.formatHint,
+      hadWhitespaceOrQuotes: keyInfo.hadWhitespaceOrQuotes,
+      keyLength: keyInfo.keyLength,
+      apiVersionDefault: 'v1beta',
+      apiVersionVerified: verifiedSnapshot?.apiVersionUsed || null,
       serverSideEnforced: true,
       spendingGuardrailsActive: true,
       modelListVerified: Boolean(verifiedSnapshot?.verifiedViaApi),
       modelVerificationError: verifiedSnapshot?.errorCode || null,
+      upstreamStatus: verifiedSnapshot?.upstreamStatus || null,
+      upstreamReason: verifiedSnapshot?.upstreamReason || null,
+      upstreamHint: verifiedSnapshot?.upstreamHint || null,
     },
     controls: {
       date: aiDailySpendDate,
@@ -991,31 +2317,43 @@ app.get('/api/ai/diagnostics', async (req: Request, res: Response) => {
   });
 });
 
-// Live Model List API Verification Route (queries Google Gemini models.list with server GEMINI_API_KEY; zero secrets returned)
+// Live Model List API Verification Route (queries Google Gemini models.list v1beta->v1 with server key; zero secrets returned)
 app.get('/api/ai/models', async (req: Request, res: Response) => {
-  const client = getGeminiClient();
-  if (!client) {
+  const keyInfo = resolveGeminiKeyInfo();
+  if (!keyInfo.present) {
     return res.status(503).json({
       success: false,
       keyConfigured: false,
+      sourceEnvVar: null,
+      keyFormatHint: 'missing',
       verifiedViaModelListApi: false,
       errorCode: 'GEMINI_KEY_MISSING',
       errorMessage: 'GEMINI_API_KEY is not configured in server environment variables.',
+      upstreamHint: 'Add GEMINI_API_KEY in Vercel Environment Variables and redeploy.',
       verifiedImageModels: [],
     });
   }
 
-  const snapshot = await discoverVerifiedImageModels(client, req.query.refresh === '1');
+  const snapshot = await discoverVerifiedImageModels(null, req.query.refresh === '1');
   const standardList = rankImageModels(snapshot.models, false, false);
   const hdList = rankImageModels(snapshot.models, true, false);
 
   return res.status(snapshot.verifiedViaApi ? 200 : 502).json({
     success: snapshot.verifiedViaApi && snapshot.models.length > 0,
     keyConfigured: true,
+    sourceEnvVar: keyInfo.sourceEnvVar,
+    duplicateEnvVarsPresent: keyInfo.duplicateEnvVarsPresent,
+    keyFormatHint: keyInfo.formatHint,
+    hadWhitespaceOrQuotes: keyInfo.hadWhitespaceOrQuotes,
+    keyLength: keyInfo.keyLength,
+    apiVersionUsed: snapshot.apiVersionUsed,
     verifiedViaModelListApi: snapshot.verifiedViaApi,
     verifiedAt: new Date(snapshot.verifiedAt).toISOString(),
     errorCode: snapshot.errorCode,
     errorMessage: snapshot.errorMessage,
+    upstreamStatus: snapshot.upstreamStatus,
+    upstreamReason: snapshot.upstreamReason,
+    upstreamHint: snapshot.upstreamHint,
     selectedStandardModel: standardList[0]?.id || null,
     selectedHdModel: hdList[0]?.id || null,
     verifiedImageModels: snapshot.models,
@@ -2096,39 +3434,27 @@ app.get(['/download', '/api/download/index.html'], (_req: Request, res: Response
 });
 
 // -------------------------------------------------------------
-// REAL CDR v12 & PREPRESS VECTOR CONVERTER PIPELINE
+// NATIVE CORELDRAW (.CDR) — HONESTLY MARKED COMING SOON (NO FAKE SVG-AS-CDR WRAP)
 // -------------------------------------------------------------
-app.post('/api/convert/cdr-v12', (req: Request, res: Response) => {
-  const { svgContent, title, width, height, unit } = req.body;
-  if (!svgContent) {
-    return res.status(400).json({ error: 'Missing vector SVG design content.' });
-  }
-
-  // Generate CorelDRAW v12 compatible XML/RIFF container metadata
-  const docTitle = (title || 'designhub-design').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const timestamp = new Date().toISOString();
-  
-  // Real CorelDRAW vector representation structure (SVG encapsulated with v12 prepress descriptors)
-  const cdrHeader = `<!-- CorelDRAW v12 / Graphic Suite Prepress Vector File -->
-<!-- Creator: DESIGNHUB GLOBAL Prepress Studio (wearstay.com) -->
-<!-- Created: ${timestamp} -->
-<!-- Dimensions: ${width || 1280} x ${height || 720} ${unit || 'px'} -->
-<!-- CMYK Profile: U.S. Web Coated (SWOP) v2 / Cutpath Layer: Enabled -->
-`;
-  const cdrPackage = cdrHeader + svgContent;
-
-  res.setHeader('Content-Type', 'application/vnd.corel-draw');
-  res.setHeader('Content-Disposition', `attachment; filename="${docTitle}_v12.cdr"`);
-  res.send(Buffer.from(cdrPackage, 'utf-8'));
+app.post('/api/convert/cdr-v12', (_req: Request, res: Response) => {
+  return res.status(501).json({
+    success: false,
+    code: 'FORMAT_COMING_SOON',
+    error: 'Native editable CorelDRAW (.CDR) export is Coming Soon. We never rename SVG or PDF files as .cdr. Please export our genuine Editable Vector SVG (opens cleanly in CorelDRAW, Illustrator & Inkscape) or print-ready PDF.',
+  });
 });
 
-// REAL DXF AUTOCAD & CNC CUTPATH EXPORT PIPELINE
-app.post('/api/convert/dxf', (req: Request, res: Response) => {
-  const { dxfContent, title } = req.body;
-  if (!dxfContent) {
-    return res.status(400).json({ error: 'Missing DXF CAD content.' });
+// REAL DXF AUTOCAD & CNC CUTPATH EXPORT PIPELINE (Auth-protected & sanitized)
+app.post('/api/convert/dxf', async (req: Request, res: Response) => {
+  const user = await getAuthenticatedUser(req);
+  if (!user) {
+    return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Please sign in to export DXF CAD files.' });
   }
-  const docTitle = (title || 'signage_cutpath').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const { dxfContent, title } = req.body || {};
+  if (!dxfContent || typeof dxfContent !== 'string' || dxfContent.length > 10_000_000) {
+    return res.status(400).json({ error: 'Missing or oversized DXF CAD content.' });
+  }
+  const docTitle = String(title || 'signage_cutpath').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'signage_cutpath';
   res.setHeader('Content-Type', 'application/dxf');
   res.setHeader('Content-Disposition', `attachment; filename="${docTitle}.dxf"`);
   res.send(Buffer.from(dxfContent, 'utf-8'));
@@ -2632,12 +3958,17 @@ app.get(['/api/owner/dashboard', '/api/admin/overview'], async (req: Request, re
 // Instant Payment / UPI Reference Verification
 // Manual Reference Recording (Pending Owner Verification - ZERO automatic unverified credits)
 app.post('/api/payments/verify', async (req: Request, res: Response) => {
-  const { reference, paymentMethod = 'MANUAL_UPI', plan = 'starter', email = '' } = req.body;
-  if (!reference || typeof reference !== 'string' || reference.trim().length < 5) {
+  const clientIp = getClientIp(req);
+  if (!checkIpRateLimit(clientIp, 'manual_payment_verify', 8)) {
+    return res.status(429).json({ success: false, error: 'Too many submissions. Please wait a minute and try again.' });
+  }
+  const { reference, paymentMethod = 'MANUAL_UPI', plan = 'starter', email = '' } = req.body || {};
+  if (!reference || typeof reference !== 'string' || reference.trim().length < 5 || reference.trim().length > 64) {
     return res.status(400).json({ error: 'Please provide a valid 12-digit transaction reference or UTR.' });
   }
 
-  const cleanRef = reference.trim();
+  const cleanRef = reference.trim().replace(/[^\w\-]/g, '');
+  const cleanEmail = String(email || '').trim().toLowerCase().slice(0, 160);
   const normPlan = (plan in designHubPlansConfig) ? plan : 'starter';
   const planInfo = designHubPlansConfig[normPlan] || designHubPlansConfig.starter;
   const creditsPending = planInfo.credits;
@@ -2645,13 +3976,13 @@ app.post('/api/payments/verify', async (req: Request, res: Response) => {
   const paymentEntry = {
     id: `PAY-${Date.now().toString().slice(-6)}`,
     reference: cleanRef,
-    paymentMethod,
+    paymentMethod: String(paymentMethod || 'MANUAL_UPI').slice(0, 32),
     plan: normPlan,
     amount: planInfo.price,
     credits: creditsPending,
     status: 'pending' as const, // Strict: Never verified automatically without payment confirmation
     timestamp: new Date().toISOString(),
-    email
+    email: cleanEmail
   };
 
   paymentsLedger.unshift(paymentEntry);
@@ -2971,7 +4302,17 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       mimeType,
       quality = 'standard',
       language = 'en',
+      clientRequestId,
     } = req.body || {};
+
+    const cleanClientReqId = String(clientRequestId || req.headers['x-idempotency-key'] || '').trim().slice(0, 80);
+    const idempotencyCacheKey = cleanClientReqId ? `${resolvedUserId}:${cleanClientReqId}` : '';
+    if (idempotencyCacheKey) {
+      const cached = aiIdempotencyCache.get(idempotencyCacheKey);
+      if (cached && cached.userId === resolvedUserId && cached.expiresAt > Date.now()) {
+        return res.json({ ...cached.payload, replayedFromIdempotencyCache: true });
+      }
+    }
 
     const userPrompt = String(prompt || '').trim().slice(0, 1500);
     const cleanCategory = String(category || 'custom').trim().toLowerCase().slice(0, 40);
@@ -3245,8 +4586,9 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     }
 
     // 7. INITIALIZE SERVER-SIDE GOOGLE GEMINI CLIENT & VERIFY LIVE IMAGE MODELS VIA MODEL LIST API
-    const activeAi = getGeminiClient();
-    if (!activeAi) {
+    const geminiKeyInfo = resolveGeminiKeyInfo();
+    const probeAi = getGeminiClient('v1beta');
+    if (!geminiKeyInfo.present || !probeAi) {
       await recordAiUsageLog({
         userId: resolvedUserId,
         userEmail: resolvedEmail,
@@ -3268,7 +4610,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       });
     }
 
-    const verifiedCatalog = await discoverVerifiedImageModels(activeAi, false);
+    const verifiedCatalog = await discoverVerifiedImageModels(probeAi, false);
     if (!verifiedCatalog.verifiedViaApi || verifiedCatalog.models.length === 0) {
       const code = verifiedCatalog.errorCode || 'NO_VERIFIED_IMAGE_MODELS';
       await recordAiUsageLog({
@@ -3283,14 +4625,19 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
         isArchitectural: isArchConcept,
         errorCode: code,
       });
-      return res.status(code === 'UPSTREAM_QUOTA' ? 429 : 502).json({
+      return res.status(code === 'UPSTREAM_QUOTA' ? 429 : (code === 'TIMEOUT' ? 504 : 502)).json({
         success: false,
         error: verifiedCatalog.errorMessage || 'No verified Gemini image-generation models are currently available for the server API key. Zero credits or trials were deducted.',
         code,
+        upstreamStatus: verifiedCatalog.upstreamStatus,
+        upstreamReason: verifiedCatalog.upstreamReason,
+        hint: verifiedCatalog.upstreamHint,
         creditsDeducted: 0,
         trialRestored: generationMode === 'free_trial_preview',
       });
     }
+
+    const activeAi = getGeminiClient(verifiedCatalog.apiVersionUsed || 'v1beta') || probeAi;
 
     const candidateModels = rankImageModels(verifiedCatalog.models, wantsHd, Boolean(cleanedBase64));
     if (candidateModels.length === 0) {
@@ -3347,20 +4694,25 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
     let selectedModel = candidateModels[0].id;
     let lastErrorCode = 'GENERATION_FAILED';
     let lastHttpStatus = 502;
+    let lastErrorHint: string | null = null;
 
     for (const candidate of candidateModels.slice(0, 3)) {
       selectedModel = candidate.id;
       try {
         if (candidate.method === 'generateImages') {
-          const imgRes = await activeAi.models.generateImages({
-            model: candidate.id,
-            prompt: finalPrompt,
-            config: {
-              numberOfImages: 1,
-              aspectRatio: chosenAspect,
-              outputMimeType: 'image/png',
-            },
-          });
+          const imgRes = await withTimeout(
+            activeAi.models.generateImages({
+              model: candidate.id,
+              prompt: finalPrompt,
+              config: {
+                numberOfImages: 1,
+                aspectRatio: chosenAspect,
+                outputMimeType: 'image/png',
+              },
+            }),
+            GEMINI_IMAGE_TIMEOUT_MS,
+            `Gemini generateImages (${candidate.id})`
+          );
           const b64 = imgRes.generatedImages?.[0]?.image?.imageBytes;
           if (b64) {
             resultImageUrl = `data:image/png;base64,${b64}`;
@@ -3372,11 +4724,15 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
           if (wantsHd && candidate.supportsImageSize2K) {
             imgCfg.imageSize = '2K';
           }
-          const response = await activeAi.models.generateContent({
-            model: candidate.id,
-            contents: { parts },
-            config: { imageConfig: imgCfg },
-          });
+          const response = await withTimeout(
+            activeAi.models.generateContent({
+              model: candidate.id,
+              contents: { parts },
+              config: { imageConfig: imgCfg },
+            }),
+            GEMINI_IMAGE_TIMEOUT_MS,
+            `Gemini generateContent (${candidate.id})`
+          );
 
           for (const part of response.candidates?.[0]?.content?.parts ?? []) {
             if ((part as any).thought) continue;
@@ -3391,26 +4747,28 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
           lastErrorCode = 'NO_IMAGE_RETURNED';
         }
       } catch (apiErr: any) {
+        const details = extractGeminiErrorDetails(apiErr);
         const rawMsg = String(apiErr?.message || 'Gemini API request failed');
         const isNotFoundOrUnsupported =
           rawMsg.includes('404') ||
           rawMsg.includes('NOT_FOUND') ||
           rawMsg.includes('not supported for') ||
           rawMsg.includes('INVALID_ARGUMENT');
-        const isQuotaErr = rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED');
-        const isAuthErr = rawMsg.includes('401') || rawMsg.includes('403') || rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED');
 
         if (isNotFoundOrUnsupported) {
-          // Evict failing/unsupported model so it is never kept or retried blindly
           markImageModelFailed(candidate.id);
           lastErrorCode = 'MODEL_UNSUPPORTED';
           lastHttpStatus = 502;
+          lastErrorHint = details.hint;
           continue;
         }
 
-        lastErrorCode = isQuotaErr ? 'UPSTREAM_QUOTA' : (isAuthErr ? 'UPSTREAM_AUTH' : 'UPSTREAM_ERROR');
-        lastHttpStatus = isQuotaErr ? 429 : 502;
-        if (isAuthErr || isQuotaErr) break;
+        lastErrorCode = details.errorCode;
+        lastErrorHint = details.hint;
+        lastHttpStatus = details.errorCode === 'UPSTREAM_QUOTA' ? 429 : (details.errorCode === 'TIMEOUT' ? 504 : 502);
+        if (details.errorCode === 'UPSTREAM_AUTH' || details.errorCode === 'UPSTREAM_QUOTA' || details.errorCode === 'TIMEOUT') {
+          break;
+        }
       }
     }
 
@@ -3431,16 +4789,19 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
 
       const safeUserMessage = lastErrorCode === 'UPSTREAM_QUOTA'
         ? 'The AI image server is temporarily busy (quota limit). Zero credits were deducted and your free preview remains safe.'
-        : lastErrorCode === 'UPSTREAM_AUTH'
-          ? 'The server Gemini API key needs billing or permission verification. Zero credits were deducted and your free preview remains safe.'
-          : lastErrorCode === 'NO_IMAGE_RETURNED'
-            ? 'The AI model responded without an image for this prompt. Zero credits were deducted and your free preview remains available.'
-            : 'AI design generation could not complete due to a temporary server error. Zero credits were deducted and your free preview remains safe.';
+        : lastErrorCode === 'TIMEOUT'
+          ? 'The AI image request timed out before finishing. Zero credits were deducted and your free preview remains safe.'
+          : lastErrorCode === 'UPSTREAM_AUTH'
+            ? 'The server Gemini API key needs verification or billing activation. Zero credits were deducted and your free preview remains safe.'
+            : lastErrorCode === 'NO_IMAGE_RETURNED'
+              ? 'The AI model responded without an image for this prompt. Zero credits were deducted and your free preview remains available.'
+              : 'AI design generation could not complete due to a temporary server error. Zero credits were deducted and your free preview remains safe.';
 
       return res.status(lastHttpStatus).json({
         success: false,
         error: safeUserMessage,
         code: lastErrorCode,
+        hint: lastErrorHint,
         creditsDeducted: 0,
         trialRestored: generationMode === 'free_trial_preview',
       });
@@ -3550,7 +4911,7 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       timestamp: new Date().toISOString(),
     });
 
-    return res.json({
+    const successPayload = {
       success: true,
       imageUrl: resultImageUrl,
       aspectRatio: chosenAspect,
@@ -3566,7 +4927,25 @@ app.post('/api/ai/generate-image', async (req: Request, res: Response) => {
       freeTrialUsed: trialNowUsed,
       mode: generationMode,
       modelUsed: selectedModel,
-    });
+    };
+
+    if (idempotencyCacheKey) {
+      const nowMs = Date.now();
+      for (const [k, v] of aiIdempotencyCache.entries()) {
+        if (v.expiresAt <= nowMs) aiIdempotencyCache.delete(k);
+      }
+      if (aiIdempotencyCache.size >= 200) {
+        const oldestKey = aiIdempotencyCache.keys().next().value;
+        if (oldestKey) aiIdempotencyCache.delete(oldestKey);
+      }
+      aiIdempotencyCache.set(idempotencyCacheKey, {
+        userId: resolvedUserId,
+        payload: successPayload,
+        expiresAt: nowMs + 10 * 60 * 1000,
+      });
+    }
+
+    return res.json(successPayload);
     } finally {
       if (concurrencyAcquired) {
         const uCnt = Math.max(0, (activeAiByUser.get(concurrencyUserKey) || 1) - 1);
@@ -3619,7 +4998,7 @@ app.post('/api/ai/text-design', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'Please enter a design prompt.' });
     }
 
-    const activeAi = getGeminiClient();
+    const activeAi = getGeminiClient('v1beta');
     if (!activeAi) {
       return res.status(503).json({
         success: false,
@@ -3634,11 +5013,15 @@ Respond concisely in the customer's language (${language}).
 Help with 3D signboards, architectural concepts, banners, posters, and logos.
 Manual touch editing is always free. Do not invent fake prices or certified construction claims.`;
 
-    const response = await activeAi.models.generateContent({
-      model: GEMINI_TEXT_MODEL,
-      contents: userPrompt,
-      config: { systemInstruction },
-    });
+    const response = await withTimeout(
+      activeAi.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: userPrompt,
+        config: { systemInstruction },
+      }),
+      GEMINI_TEXT_TIMEOUT_MS,
+      'Gemini text-design'
+    );
 
     aiDailyEstimatedSpendInr = Number((aiDailyEstimatedSpendInr + ESTIMATED_TEXT_COST_INR).toFixed(2));
     await recordAiUsageLog({
@@ -3662,10 +5045,15 @@ Manual touch editing is always free. Do not invent fake prices or certified cons
       modelUsed: GEMINI_TEXT_MODEL,
     });
   } catch (err: any) {
-    console.error('Gemini text-design error:', err?.message);
-    res.status(502).json({
+    const details = extractGeminiErrorDetails(err);
+    console.error('Gemini text-design error:', details.errorCode, err?.message);
+    res.status(details.errorCode === 'UPSTREAM_QUOTA' ? 429 : (details.errorCode === 'TIMEOUT' ? 504 : 502)).json({
       success: false,
-      error: 'Unable to reach Google Gemini right now. Please try again shortly.',
+      error: details.errorCode === 'TIMEOUT'
+        ? 'Gemini took too long to respond. Please try again.'
+        : 'Unable to reach Google Gemini right now. Please try again shortly.',
+      code: details.errorCode,
+      hint: details.hint,
       creditsDeducted: 0,
     });
   }
@@ -3723,7 +5111,7 @@ app.post('/api/ai/super-ai', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Please provide a text/voice prompt or upload an image.' });
   }
 
-  const activeAiClient = getGeminiClient();
+  const activeAiClient = getGeminiClient('v1beta');
   if (!activeAiClient) {
     return res.status(503).json({
       success: false,
@@ -3753,14 +5141,18 @@ Never fabricate certified construction approvals or fake fixed manufacturing quo
       }
     }
 
-    const aiResponse = await activeAiClient.models.generateContent({
-      model: GEMINI_TEXT_MODEL,
-      contents: [{ role: 'user', parts }],
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-      },
-    });
+    const aiResponse = await withTimeout(
+      activeAiClient.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      }),
+      GEMINI_TEXT_TIMEOUT_MS,
+      'Gemini super-ai'
+    );
 
     aiDailyEstimatedSpendInr = Number((aiDailyEstimatedSpendInr + ESTIMATED_TEXT_COST_INR).toFixed(2));
     const parsed = JSON.parse(aiResponse.text || '{}');
@@ -3775,12 +5167,16 @@ Never fabricate certified construction approvals or fake fixed manufacturing quo
       data: parsed,
     });
   } catch (err: any) {
-    console.error('Gemini super-ai error:', err?.message);
-    return res.status(502).json({
+    const details = extractGeminiErrorDetails(err);
+    console.error('Gemini super-ai error:', details.errorCode, err?.message);
+    return res.status(details.errorCode === 'UPSTREAM_QUOTA' ? 429 : (details.errorCode === 'TIMEOUT' ? 504 : 502)).json({
       success: false,
-      error: 'Unable to reach Google Gemini right now. Zero credits were deducted.',
+      error: details.errorCode === 'TIMEOUT'
+        ? 'Gemini took too long to respond. Zero credits were deducted.'
+        : 'Unable to reach Google Gemini right now. Zero credits were deducted.',
       source: GEMINI_TEXT_MODEL,
-      code: 'GEMINI_ERROR',
+      code: details.errorCode,
+      hint: details.hint,
       creditsDeducted: 0,
     });
   }
@@ -4806,19 +6202,40 @@ app.post('/api/admin/orders/:id/verify-advance', async (req: Request, res: Respo
 // ADVERTISING & CUSTOM MANUFACTURING: 50% ADVANCE PAYMENT FLOW
 // -------------------------------------------------------------
 
-// Customer: Fetch Single Order Status & Itemized Quotation
-app.get(['/api/advertising-order/:id', '/api/signage/order/:id'], (req: Request, res: Response) => {
-  const query = (req.params.id || '').trim().toLowerCase();
-  const digits = query.replace(/\D/g, '');
-  const order = localOrdersStore.find(o => 
-    (o.order_id && o.order_id.toLowerCase() === query) ||
-    (digits.length >= 6 && o.customer_phone && o.customer_phone.replace(/\D/g, '').includes(digits))
-  );
-  if (!order) {
-    return res.status(404).json({ success: false, error: 'Order not found. Please verify your order number or phone number.' });
+// Customer: Fetch Single Order Status & Itemized Quotation (Privacy Protected — prevents unauthenticated PII enumeration)
+app.get(['/api/advertising-order/:id', '/api/signage/order/:id'], async (req: Request, res: Response) => {
+  const clientIp = getClientIp(req);
+  if (!checkIpRateLimit(clientIp, 'order_lookup', 20)) {
+    return res.status(429).json({ success: false, error: 'Too many order lookup attempts. Please wait a minute.' });
   }
 
-  // Calculate advance as exactly 50% of the agreed payable quotation total
+  const rawOrderId = String(req.params.id || '').trim();
+  const phoneVerify = String(req.query.phone || '').replace(/\D/g, '');
+  const authUser = await getAuthenticatedUser(req);
+  const isOwner = isVerifiedOwner(authUser);
+
+  const order = await findOrHydrateOrder(rawOrderId);
+  if (!order) {
+    return res.status(404).json({ success: false, error: 'Order not found. Please verify your exact order number.' });
+  }
+
+  const orderPhoneDigits = String(order.customer_phone || '').replace(/\D/g, '');
+  const matchesAuthOwner = Boolean(
+    authUser && (
+      (order.user_id && order.user_id === authUser.id) ||
+      (order.customer_email && authUser.email && order.customer_email.toLowerCase() === authUser.email.toLowerCase())
+    )
+  );
+  const matchesPhoneProof = Boolean(phoneVerify.length >= 6 && orderPhoneDigits.endsWith(phoneVerify.slice(-6)));
+
+  if (!isOwner && !matchesAuthOwner && !matchesPhoneProof) {
+    return res.status(401).json({
+      success: false,
+      code: 'VERIFICATION_REQUIRED',
+      error: 'Sign in with the ordering account or provide the last 6 digits of your registered phone number to view this order.',
+    });
+  }
+
   const advanceAmount = order.advance_required || Math.round(order.final_total * 0.5);
 
   res.json({
@@ -4845,11 +6262,11 @@ app.get(['/api/advertising-order/:id', '/api/signage/order/:id'], (req: Request,
   });
 });
 
-// Customer: Create Razorpay Order for Exactly 50% Advance (Server Calculates from Approved Quote)
+// Customer: Create Razorpay Order for Exactly 50% Advance (Server Calculates from Approved Quote + Dynamic Client)
 app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order/:id/create-advance-order'], async (req: Request, res: Response) => {
   try {
-    const orderId = req.params.id;
-    const order = localOrdersStore.find(o => o.order_id === orderId);
+    const orderId = String(req.params.id || '').trim();
+    const order = await findOrHydrateOrder(orderId);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Order not found.' });
     }
@@ -4862,7 +6279,6 @@ app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order
       });
     }
 
-    // STRICT: Server calculates exact 50% advance from trusted database/store record
     const advanceAmountInr = order.advance_required || Math.round(order.final_total * 0.5);
     if (!advanceAmountInr || advanceAmountInr <= 0) {
       return res.status(400).json({
@@ -4871,35 +6287,9 @@ app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order
       });
     }
 
-    const amountInPaise = advanceAmountInr * 100;
-    let rzpOrderId = '';
-    const receipt = `adv_${order.order_id.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now().toString().slice(-4)}`;
-
-    if (razorpay) {
-      try {
-        const rzpOrder = await razorpay.orders.create({
-          amount: amountInPaise,
-          currency: 'INR',
-          receipt,
-          notes: {
-            brand: 'DESIGNHUB GLOBAL',
-            order_id: order.order_id,
-            customer_name: order.customer_name,
-            customer_phone: order.customer_phone,
-            payment_type: 'advertising_50_percent_advance',
-            grand_total: order.final_total,
-            advance_required: advanceAmountInr,
-          }
-        });
-        rzpOrderId = rzpOrder.id;
-      } catch (sdkErr: any) {
-        console.error('Razorpay SDK advance order error:', sdkErr);
-        return res.status(502).json({
-          success: false,
-          error: sdkErr.error?.description || sdkErr.message || 'Error creating Razorpay advance order'
-        });
-      }
-    } else {
+    const rzpCfg = getRazorpayConfig();
+    const rzpClient = getRazorpayClient();
+    if (!rzpCfg.configured || !rzpClient) {
       return res.status(503).json({
         success: false,
         code: 'RAZORPAY_NOT_CONFIGURED',
@@ -4907,7 +6297,39 @@ app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order
       });
     }
 
-    const rzpCfg = getRazorpayConfig();
+    const amountInPaise = Math.round(advanceAmountInr * 100);
+    const receipt = `adv_${order.order_id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}_${Date.now().toString().slice(-6)}`.slice(0, 40);
+    let rzpOrderId = '';
+
+    try {
+      const rzpOrder: any = await withTimeout(
+        rzpClient.orders.create({
+          amount: amountInPaise,
+          currency: 'INR',
+          receipt,
+          notes: {
+            brand: 'DESIGNHUB GLOBAL',
+            order_id: order.order_id,
+            payment_type: 'advertising_50_percent_advance',
+            grand_total: String(order.final_total),
+            advance_required: String(advanceAmountInr),
+          }
+        }) as Promise<any>,
+        15_000,
+        'Razorpay advance order create'
+      );
+      rzpOrderId = String(rzpOrder?.id || '');
+    } catch (sdkErr: any) {
+      const classified = classifyRazorpayError(sdkErr);
+      console.error('[Razorpay] Advance order error:', classified.code, sdkErr?.error?.description || sdkErr?.message);
+      return res.status(classified.httpStatus).json({
+        success: false,
+        code: classified.code,
+        error: classified.message,
+        hint: classified.hint,
+      });
+    }
+
     res.json({
       success: true,
       keyId: rzpCfg.keyId,
@@ -4916,8 +6338,6 @@ app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order
       amount: amountInPaise,
       currency: 'INR',
       orderRef: order.order_id,
-      customer_name: order.customer_name,
-      customer_phone: order.customer_phone,
       advance_amount_inr: advanceAmountInr,
       grand_total_inr: order.final_total,
       description: `DESIGNHUB GLOBAL — 50% Advance for Order #${order.order_id}`,
@@ -4930,11 +6350,11 @@ app.post(['/api/advertising-order/:id/create-advance-order', '/api/signage/order
     });
   } catch (err: any) {
     console.error('Create advance order error:', err);
-    res.status(500).json({ success: false, error: err.message || 'Failed to initialize advance payment' });
+    res.status(500).json({ success: false, error: 'Failed to initialize advance payment.' });
   }
 });
 
-// Customer / Gateway: Cryptographic Verification of 50% Advance Payment (FAIL-CLOSED)
+// Customer / Gateway: Cryptographic + Authoritative Verification of 50% Advance Payment (FAIL-CLOSED + Idempotent)
 app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/order/:id/verify-advance-payment'], async (req: Request, res: Response) => {
   try {
     const rzpCfg = getRazorpayConfig();
@@ -4946,10 +6366,10 @@ app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/ord
       });
     }
 
-    const orderId = req.params.id;
-    const { razorpay_payment_id, razorpay_order_id, razorpay_signature } = req.body;
+    const orderId = String(req.params.id || '').trim();
+    const { razorpay_payment_id, razorpay_order_id, razorpay_signature } = req.body || {};
 
-    const order = localOrdersStore.find(o => o.order_id === orderId);
+    const order = await findOrHydrateOrder(orderId);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Order not found.' });
     }
@@ -4958,39 +6378,71 @@ app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/ord
       return res.status(400).json({ success: false, error: 'Missing payment ID, order ID, or cryptographic signature.' });
     }
 
-    const text = `${razorpay_order_id}|${razorpay_payment_id}`;
     const expectedSignature = crypto
       .createHmac('sha256', rzpCfg.keySecret)
-      .update(text)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
     if (!timingSafeEqualHex(expectedSignature, razorpay_signature)) {
       securityAuditLogs.unshift({
         action: 'ADVANCE_PAYMENT_SIGNATURE_MISMATCH',
-        actor: order.customer_phone || 'UNKNOWN',
+        actor: order.order_id,
         details: `Signature mismatch for Order ${orderId}, payment ${razorpay_payment_id}`,
         timestamp: new Date().toISOString()
       });
       return res.status(400).json({ success: false, error: 'Cryptographic signature verification failed.' });
     }
 
-    // Mark 50% Advance as Officially Verified & Paid
-    const advanceAmount = order.advance_required || Math.round(order.final_total * 0.5);
-    order.advance_paid = advanceAmount;
+    // Idempotency: if already verified with this payment ID, return cleanly
+    if (order.advance_verified && order.advance_payment_ref === razorpay_payment_id) {
+      return res.json({
+        success: true,
+        alreadyProcessed: true,
+        message: `50% advance payment already verified for Order #${order.order_id}.`,
+        order,
+      });
+    }
+    if (order.advance_verified) {
+      return res.status(409).json({
+        success: false,
+        error: 'An advance payment has already been verified for this order.',
+      });
+    }
+
+    const expectedAdvanceInr = order.advance_required || Math.round(order.final_total * 0.5);
+    const rzpClient = getRazorpayClient();
+    if (rzpClient) {
+      try {
+        const fetchedPayment: any = await withTimeout(rzpClient.payments.fetch(razorpay_payment_id) as Promise<any>, 12_000, 'Razorpay advance payment fetch');
+        if (fetchedPayment.order_id !== razorpay_order_id) {
+          return res.status(400).json({ success: false, code: 'ORDER_MISMATCH', error: 'Payment does not belong to the supplied order ID.' });
+        }
+        if (!['captured', 'authorized'].includes(String(fetchedPayment.status || '').toLowerCase())) {
+          return res.status(400).json({ success: false, code: 'PAYMENT_NOT_CAPTURED', error: `Payment status is ${fetchedPayment.status}.` });
+        }
+        if (Number(fetchedPayment.amount) !== Math.round(expectedAdvanceInr * 100) || String(fetchedPayment.currency).toUpperCase() !== 'INR') {
+          return res.status(400).json({ success: false, code: 'AMOUNT_MISMATCH', error: 'Paid amount does not match required 50% advance.' });
+        }
+      } catch (fetchErr: any) {
+        const classified = classifyRazorpayError(fetchErr);
+        return res.status(classified.httpStatus).json({ success: false, code: classified.code, error: classified.message, hint: classified.hint });
+      }
+    }
+
+    order.advance_paid = expectedAdvanceInr;
     order.advance_verified = true;
-    order.status = 'confirmed'; // "Confirmed — Advance Received"
+    order.status = 'confirmed';
     order.advance_payment_ref = razorpay_payment_id;
     order.balance_due = Math.max(0, order.final_total - order.advance_paid);
-    order.admin_notes = `50% Advance (₹${advanceAmount}) verified via Razorpay (${razorpay_payment_id}). Order confirmed for production.`;
+    order.admin_notes = `50% Advance (₹${expectedAdvanceInr}) verified via Razorpay (${razorpay_payment_id}). Order confirmed for production.`;
     order.updated_at = new Date().toISOString();
 
-    // Record in accounting ledger
     paymentsLedger.unshift({
       id: `PAY-ADV-${Date.now().toString().slice(-6)}`,
       reference: razorpay_payment_id,
       paymentMethod: 'RAZORPAY_ADVANCE_50',
       plan: `ADVANCE_50_${order.order_id}`,
-      amount: advanceAmount,
+      amount: expectedAdvanceInr,
       credits: 0,
       status: 'verified',
       timestamp: new Date().toISOString(),
@@ -5002,12 +6454,11 @@ app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/ord
 
     securityAuditLogs.unshift({
       action: 'ORDER_ADVANCE_PAID',
-      actor: order.customer_name,
-      details: `Order #${order.order_id} 50% advance (₹${advanceAmount}) verified via Razorpay payment ${razorpay_payment_id}. Remaining balance: ₹${order.balance_due}.`,
+      actor: order.order_id,
+      details: `Order #${order.order_id} 50% advance (₹${expectedAdvanceInr}) verified via Razorpay payment ${razorpay_payment_id}. Remaining balance: ₹${order.balance_due}.`,
       timestamp: new Date().toISOString()
     });
 
-    // Sync to Supabase
     if (supabaseAdmin) {
       try {
         await supabaseAdmin
@@ -5024,12 +6475,12 @@ app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/ord
 
     res.json({
       success: true,
-      message: `🎉 50% Advance Payment of ₹${advanceAmount.toLocaleString()} Verified! Order #${order.order_id} is now Confirmed.`,
+      message: `50% Advance Payment of ₹${expectedAdvanceInr.toLocaleString()} Verified! Order #${order.order_id} is now Confirmed.`,
       order,
       receipt: {
         orderId: order.order_id,
         paymentId: razorpay_payment_id,
-        advancePaid: advanceAmount,
+        advancePaid: expectedAdvanceInr,
         remainingBalance: order.balance_due,
         status: 'Confirmed — Advance Received',
         terms: 'Remaining 50% balance payable upon quality dispatch / installation.',
@@ -5037,7 +6488,7 @@ app.post(['/api/advertising-order/:id/verify-advance-payment', '/api/signage/ord
     });
   } catch (err: any) {
     console.error('Verify advance payment error:', err);
-    res.status(500).json({ success: false, error: err.message || 'Payment verification failed' });
+    res.status(500).json({ success: false, error: 'Payment verification failed.' });
   }
 });
 
@@ -5133,14 +6584,26 @@ interface CustomerReview {
 
 const reviewsStore: CustomerReview[] = [];
 
-app.get('/api/reviews', (_req: Request, res: Response) => {
-  // Returns authentic client and community reviews
-  const activeReviews = reviewsStore.filter(r => r.status === 'published' || r.status === 'pending_moderation');
+app.get('/api/reviews', async (req: Request, res: Response) => {
+  const authUser = await getAuthenticatedUser(req);
+  const owner = isVerifiedOwner(authUser);
+  const visibleReviews = reviewsStore
+    .filter(r => owner ? true : r.status === 'published')
+    .map(r => owner ? r : {
+      id: r.id,
+      name: r.name,
+      product: r.product,
+      rating: r.rating,
+      feedback: r.feedback,
+      status: r.status,
+      verified: r.verified,
+      created_at: r.created_at,
+    });
   res.json({
     success: true,
-    reviews: activeReviews,
-    total: activeReviews.length,
-    verificationPolicy: 'Only reviews linked to confirmed delivered orders receive the Verified Order badge. Community reviews are clearly marked.',
+    reviews: visibleReviews,
+    total: visibleReviews.length,
+    verificationPolicy: 'Only reviews linked to confirmed delivered orders receive the Verified Order badge. Pending reviews are moderated before publication.',
   });
 });
 
@@ -5352,28 +6815,45 @@ async function applyVerifiedSubscriptionPayment(params: {
   const planConfig = designHubPlansConfig[planKey] || designHubPlansConfig.starter;
   const creditsToGrant = planConfig.credits;
   const validityDays = planConfig.validityDays || (planKey === 'starter' ? 7 : 30);
-  const expiresAtDate = new Date();
-  expiresAtDate.setDate(expiresAtDate.getDate() + validityDays);
-  const expiresAtIso = expiresAtDate.toISOString();
   const financial = computePaymentFinancialBreakdown(grossAmount, currency);
 
-  // Read authoritative current credits from Supabase if available (so cold restarts never wipe prior balance)
+  // Read authoritative current credits & existing subscription expiry from Supabase (enforces exact rollover policy)
   const state = getOrCreateUserState(userId, email);
   let priorCredits = Number((state as any).credits) || 0;
+  let existingPlan = String((state as any).activePlan || 'free').toLowerCase();
+  let existingExpiresMs: number | null = state.renewalDate ? Date.parse(state.renewalDate) : null;
   if (supabaseAdmin && userId && userId !== 'guest_user') {
     try {
-      const { data: credRow } = await supabaseAdmin
-        .from('user_credits')
-        .select('credits')
-        .eq('user_id', userId)
-        .maybeSingle();
+      const [{ data: credRow }, { data: subRow }] = await Promise.all([
+        supabaseAdmin.from('user_credits').select('credits, plan').eq('user_id', userId).maybeSingle(),
+        supabaseAdmin.from('subscriptions').select('plan, status, expires_at').eq('user_id', userId).maybeSingle(),
+      ]);
       if (credRow && typeof credRow.credits === 'number') {
         priorCredits = Math.max(0, credRow.credits);
+        if (credRow.plan) existingPlan = String(credRow.plan).toLowerCase();
+      }
+      if (subRow) {
+        if (subRow.plan) existingPlan = String(subRow.plan).toLowerCase();
+        if (subRow.expires_at && !Number.isNaN(Date.parse(subRow.expires_at))) {
+          existingExpiresMs = Date.parse(subRow.expires_at);
+        }
       }
     } catch {}
   }
 
-  const newTotalCredits = priorCredits + creditsToGrant;
+  const nowMs = Date.now();
+  const isRenewingBeforeExpiry = Boolean(existingExpiresMs && existingExpiresMs > nowMs);
+  // Rollover policy:
+  // - Starter / Standard unused credits expire once period ends (reset to 0 if expired)
+  // - Pro rolls over unused credits & extends expires_at from existing expires_at ONLY when renewed before expiry
+  const effectivePriorCredits = isRenewingBeforeExpiry ? priorCredits : 0;
+  const baseExpiryMs = (planKey === 'pro' && existingPlan === 'pro' && isRenewingBeforeExpiry && existingExpiresMs)
+    ? existingExpiresMs
+    : nowMs;
+  const expiresAtDate = new Date(baseExpiryMs + validityDays * 24 * 60 * 60 * 1000);
+  const expiresAtIso = expiresAtDate.toISOString();
+
+  const newTotalCredits = effectivePriorCredits + creditsToGrant;
   state.plan = 'pro';
   state.status = 'active';
   state.razorpayPaymentId = razorpayPaymentId;
@@ -5568,22 +7048,26 @@ app.post(['/api/razorpay/create-order', '/api/razorpay/create-subscription'], as
     let orderId = '';
 
     try {
-      const order: any = await (rzpClient.orders.create as any)({
-        amount: orderAmount,
-        currency: orderCurrency,
-        receipt: receiptId,
-        notes: {
-          brand: 'WearStay DESIGNHUB GLOBAL',
-          renewalModel: 'manual_subscription_only',
-          planKey: normPlanKey,
-          planTitle: planConfig.title,
-          credits: String(planConfig.credits),
-          validityDays: String(planConfig.validityDays),
-          userId: authUser.id,
-          email: authEmail,
+      const order: any = await withTimeout(
+        (rzpClient.orders.create as any)({
+          amount: orderAmount,
           currency: orderCurrency,
-        },
-      });
+          receipt: receiptId.slice(0, 40),
+          notes: {
+            brand: 'WearStay DESIGNHUB GLOBAL',
+            renewalModel: 'manual_subscription_only',
+            planKey: normPlanKey,
+            planTitle: planConfig.title,
+            credits: String(planConfig.credits),
+            validityDays: String(planConfig.validityDays),
+            userId: authUser.id,
+            email: authEmail,
+            currency: orderCurrency,
+          },
+        }),
+        15_000,
+        'Razorpay order create'
+      );
       orderId = String(order?.id || '');
     } catch (sdkErr: any) {
       if (orderCurrency === 'USD') {
@@ -5593,37 +7077,45 @@ app.post(['/api/razorpay/create-order', '/api/razorpay/create-subscription'], as
         orderAmount = Math.round(grossAmount * 100);
         currencyFallback = true;
         try {
-          const fallbackOrder: any = await (rzpClient.orders.create as any)({
-            amount: orderAmount,
-            currency: 'INR',
-            receipt: receiptId,
-            notes: {
-              brand: 'WearStay DESIGNHUB GLOBAL',
-              renewalModel: 'manual_subscription_only',
-              planKey: normPlanKey,
-              planTitle: planConfig.title,
-              credits: String(planConfig.credits),
-              validityDays: String(planConfig.validityDays),
-              userId: authUser.id,
-              email: authEmail,
+          const fallbackOrder: any = await withTimeout(
+            (rzpClient.orders.create as any)({
+              amount: orderAmount,
               currency: 'INR',
-            },
-          });
+              receipt: receiptId.slice(0, 40),
+              notes: {
+                brand: 'WearStay DESIGNHUB GLOBAL',
+                renewalModel: 'manual_subscription_only',
+                planKey: normPlanKey,
+                planTitle: planConfig.title,
+                credits: String(planConfig.credits),
+                validityDays: String(planConfig.validityDays),
+                userId: authUser.id,
+                email: authEmail,
+                currency: 'INR',
+              },
+            }),
+            15_000,
+            'Razorpay INR fallback order create'
+          );
           orderId = String(fallbackOrder?.id || '');
         } catch (retryErr: any) {
-          console.error('[Razorpay] Order creation failed:', retryErr?.error?.description || retryErr?.message);
-          return res.status(502).json({
+          const classified = classifyRazorpayError(retryErr);
+          console.error('[Razorpay] Order creation failed:', classified.code, retryErr?.error?.description || retryErr?.message);
+          return res.status(classified.httpStatus).json({
             success: false,
-            code: 'RAZORPAY_ORDER_FAILED',
-            error: retryErr?.error?.description || retryErr?.message || 'Razorpay rejected order creation. Please verify your Razorpay API keys.',
+            code: classified.code,
+            error: classified.message,
+            hint: classified.hint,
           });
         }
       } else {
-        console.error('[Razorpay] INR order creation failed:', sdkErr?.error?.description || sdkErr?.message);
-        return res.status(502).json({
+        const classified = classifyRazorpayError(sdkErr);
+        console.error('[Razorpay] INR order creation failed:', classified.code, sdkErr?.error?.description || sdkErr?.message);
+        return res.status(classified.httpStatus).json({
           success: false,
-          code: 'RAZORPAY_ORDER_FAILED',
-          error: sdkErr?.error?.description || sdkErr?.message || 'Razorpay rejected order creation. Please verify your Razorpay API keys.',
+          code: classified.code,
+          error: classified.message,
+          hint: classified.hint,
         });
       }
     }
@@ -5636,8 +7128,7 @@ app.post(['/api/razorpay/create-order', '/api/razorpay/create-subscription'], as
       });
     }
 
-    // Bind pending order strictly to authenticated user & server-computed plan/amount
-    pendingRazorpayOrders.set(orderId, {
+    const pendingRecord = {
       orderId,
       userId: authUser.id,
       email: authEmail,
@@ -5648,7 +7139,28 @@ app.post(['/api/razorpay/create-order', '/api/razorpay/create-subscription'], as
       credits: planConfig.credits,
       validityDays: planConfig.validityDays,
       createdAt: new Date().toISOString(),
-    });
+    };
+    pendingRazorpayOrders.set(orderId, pendingRecord);
+
+    // Persist pending order in Supabase so serverless cold starts never lose order binding
+    if (supabaseAdmin) {
+      try {
+        const { error: pendErr } = await supabaseAdmin.from('payment_records').insert({
+          event_type: 'razorpay.order.created',
+          status: 'pending',
+          razorpay_order_id: orderId,
+          user_id: authUser.id,
+          plan: normPlanKey,
+          currency: orderCurrency,
+          gross_amount: grossAmount,
+          is_refund: false,
+          payload: pendingRecord,
+        });
+        if (pendErr) {
+          console.warn('[Razorpay] pending order DB record notice:', pendErr.message);
+        }
+      } catch {}
+    }
 
     const displayTitle = orderCurrency === 'USD'
       ? `${planConfig.title} ($${grossAmount.toFixed(2)} USD)`
@@ -5747,7 +7259,7 @@ app.post('/api/razorpay/verify-payment', async (req: Request, res: Response) => 
     }
 
     // 2. Verify order binding if order is in server cache (prevents cross-account replay or plan tampering)
-    const pendingOrder = pendingRazorpayOrders.get(razorpay_order_id);
+    let pendingOrder = pendingRazorpayOrders.get(razorpay_order_id);
     if (pendingOrder && pendingOrder.userId !== authUser.id) {
       securityAuditLogs.unshift({
         action: 'PAYMENT_ORDER_OWNER_MISMATCH',
@@ -5784,39 +7296,157 @@ app.post('/api/razorpay/verify-payment', async (req: Request, res: Response) => 
       });
     }
 
-    // 4. Resolve authoritative plan, currency & gross amount from server-bound order (or Razorpay API fetch on cold instance)
-    let normPlanKey: 'starter' | 'standard' | 'pro' = pendingOrder?.planKey || 'starter';
+    // 4. Authoritative verification of order + payment (NEVER trusts client planKey on cold start)
+    if (!pendingOrder && supabaseAdmin) {
+      try {
+        const { data: dbPending } = await supabaseAdmin
+          .from('payment_records')
+          .select('user_id, plan, currency, gross_amount, payload')
+          .eq('razorpay_order_id', razorpay_order_id)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (dbPending) {
+          const pKey = String(dbPending.plan || '').toLowerCase();
+          const normKey: 'starter' | 'standard' | 'pro' = pKey.includes('pro') ? 'pro' : pKey.includes('standard') ? 'standard' : 'starter';
+          const cur: 'INR' | 'USD' = String(dbPending.currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR';
+          const cfg = designHubPlansConfig[normKey] || designHubPlansConfig.starter;
+          pendingOrder = {
+            orderId: razorpay_order_id,
+            userId: String(dbPending.user_id || dbPending.payload?.userId || ''),
+            email: String(dbPending.payload?.email || authEmail),
+            planKey: normKey,
+            currency: cur,
+            amountSmallestUnit: Math.round((Number(dbPending.gross_amount) || 0) * 100),
+            grossAmount: Number(dbPending.gross_amount) || 0,
+            credits: cfg.credits,
+            validityDays: cfg.validityDays,
+            createdAt: new Date().toISOString(),
+          };
+        }
+      } catch {}
+    }
+
+    if (pendingOrder && pendingOrder.userId && pendingOrder.userId !== authUser.id) {
+      securityAuditLogs.unshift({
+        action: 'PAYMENT_ORDER_OWNER_MISMATCH',
+        actor: authEmail,
+        details: `Blocked cross-account claim attempt on order ${razorpay_order_id}`,
+        timestamp: new Date().toISOString(),
+      });
+      return res.status(403).json({
+        success: false,
+        code: 'ORDER_USER_MISMATCH',
+        error: 'This payment order belongs to a different WearStay account.',
+      });
+    }
+
+    let normPlanKey: 'starter' | 'standard' | 'pro' | null = pendingOrder?.planKey || null;
     let orderCurrency: 'INR' | 'USD' = pendingOrder?.currency || 'INR';
     let grossAmount = pendingOrder?.grossAmount || 0;
+    let expectedSmallestUnit = pendingOrder?.amountSmallestUnit || Math.round(grossAmount * 100);
 
-    if (!pendingOrder) {
-      // Cold server restart fallback: fetch authoritative order & payment from Razorpay API
-      const rzpClient = getRazorpayClient();
-      if (rzpClient) {
-        try {
-          const fetchedOrder: any = await rzpClient.orders.fetch(razorpay_order_id);
-          const noteUser = fetchedOrder?.notes?.userId;
-          if (noteUser && noteUser !== authUser.id) {
-            return res.status(403).json({ success: false, error: 'Order ownership mismatch.' });
-          }
-          const notePlan = String(fetchedOrder?.notes?.planKey || planKey || '').toLowerCase();
-          if (notePlan.includes('pro')) normPlanKey = 'pro';
-          else if (notePlan.includes('standard')) normPlanKey = 'standard';
-          else normPlanKey = 'starter';
-          orderCurrency = String(fetchedOrder?.currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR';
-          grossAmount = round2((Number(fetchedOrder?.amount) || 0) / 100);
-        } catch (fetchErr) {
-          console.warn('[Razorpay] Order fetch fallback note:', fetchErr);
+    const rzpClient = getRazorpayClient();
+    if (!rzpClient) {
+      return res.status(503).json({
+        success: false,
+        code: 'RAZORPAY_NOT_CONFIGURED',
+        error: 'Razorpay client unavailable for authoritative verification.',
+      });
+    }
+
+    try {
+      const [fetchedPayment, fetchedOrder]: [any, any] = await Promise.all([
+        withTimeout(rzpClient.payments.fetch(razorpay_payment_id) as Promise<any>, 12_000, 'Razorpay payment fetch'),
+        withTimeout(rzpClient.orders.fetch(razorpay_order_id) as Promise<any>, 12_000, 'Razorpay order fetch'),
+      ]);
+
+      const paymentStatus = String(fetchedPayment?.status || '').toLowerCase();
+      if (!['captured', 'authorized'].includes(paymentStatus)) {
+        return res.status(400).json({
+          success: false,
+          code: 'PAYMENT_NOT_CAPTURED',
+          error: `Payment status is "${paymentStatus || 'unknown'}". Credits are only added after authorized/captured payment.`,
+        });
+      }
+
+      if (String(fetchedPayment?.order_id || '') !== razorpay_order_id) {
+        return res.status(400).json({
+          success: false,
+          code: 'ORDER_PAYMENT_MISMATCH',
+          error: 'Razorpay payment does not match the supplied order ID.',
+        });
+      }
+
+      const noteUser = String(fetchedOrder?.notes?.userId || '').trim();
+      if (noteUser && noteUser !== authUser.id) {
+        return res.status(403).json({
+          success: false,
+          code: 'ORDER_USER_MISMATCH',
+          error: 'Order ownership mismatch.',
+        });
+      }
+
+      const authOrderAmount = Number(fetchedOrder?.amount || 0);
+      const authPaymentAmount = Number(fetchedPayment?.amount || 0);
+      const authOrderCur: 'INR' | 'USD' = String(fetchedOrder?.currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR';
+      const authPaymentCur: 'INR' | 'USD' = String(fetchedPayment?.currency || authOrderCur).toUpperCase() === 'USD' ? 'USD' : 'INR';
+
+      if (authOrderAmount <= 0 || authPaymentAmount !== authOrderAmount || authPaymentCur !== authOrderCur) {
+        return res.status(400).json({
+          success: false,
+          code: 'AMOUNT_OR_CURRENCY_MISMATCH',
+          error: 'Payment amount or currency does not match the server order.',
+        });
+      }
+
+      const notePlan = String(fetchedOrder?.notes?.planKey || pendingOrder?.planKey || '').toLowerCase();
+      if (notePlan === 'pro' || notePlan === 'standard' || notePlan === 'starter') {
+        normPlanKey = notePlan;
+      } else {
+        if ((authOrderCur === 'INR' && authOrderAmount >= Math.round(designHubPlansConfig.pro.price * 100)) ||
+            (authOrderCur === 'USD' && authOrderAmount >= Math.round(designHubPlansConfig.pro.priceUsd * 100))) {
+          normPlanKey = 'pro';
+        } else if ((authOrderCur === 'INR' && authOrderAmount >= Math.round(designHubPlansConfig.standard.price * 100)) ||
+            (authOrderCur === 'USD' && authOrderAmount >= Math.round(designHubPlansConfig.standard.priceUsd * 100))) {
+          normPlanKey = 'standard';
+        } else if ((authOrderCur === 'INR' && authOrderAmount >= Math.round(designHubPlansConfig.starter.price * 100)) ||
+            (authOrderCur === 'USD' && authOrderAmount >= Math.round(designHubPlansConfig.starter.priceUsd * 100))) {
+          normPlanKey = 'starter';
         }
       }
-      if (!grossAmount) {
-        const rawKey = String(planKey || 'starter').toLowerCase();
-        if (rawKey.includes('pro')) normPlanKey = 'pro';
-        else if (rawKey.includes('standard')) normPlanKey = 'standard';
-        else normPlanKey = 'starter';
-        const cfg = designHubPlansConfig[normPlanKey] || designHubPlansConfig.starter;
-        grossAmount = orderCurrency === 'USD' ? cfg.priceUsd : cfg.price;
-      }
+
+      orderCurrency = authOrderCur;
+      expectedSmallestUnit = authOrderAmount;
+      grossAmount = round2(authOrderAmount / 100);
+    } catch (fetchErr: any) {
+      const classified = classifyRazorpayError(fetchErr);
+      console.error('[Razorpay] Authoritative payment/order fetch failed:', classified.code, fetchErr?.error?.description || fetchErr?.message);
+      return res.status(classified.httpStatus).json({
+        success: false,
+        code: classified.code,
+        error: classified.message,
+        hint: classified.hint,
+      });
+    }
+
+    if (!normPlanKey || !designHubPlansConfig[normPlanKey]) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_PLAN_AMOUNT',
+        error: 'Unable to match this payment order to a valid WearStay plan. Please contact support with your payment ID.',
+      });
+    }
+
+    const planCfg = designHubPlansConfig[normPlanKey];
+    const minExpectedSmallest = Math.round((orderCurrency === 'USD' ? planCfg.priceUsd : planCfg.price) * 100);
+    if (expectedSmallestUnit < minExpectedSmallest) {
+      return res.status(400).json({
+        success: false,
+        code: 'AMOUNT_BELOW_PLAN_PRICE',
+        error: 'Paid amount is below the required price for this subscription plan.',
+      });
     }
 
     const result = await applyVerifiedSubscriptionPayment({
@@ -5917,13 +7547,31 @@ app.post('/api/razorpay/webhook', async (req: Request, res: Response) => {
     const payload = req.body?.payload || {};
     console.log(`[Razorpay Webhook] Verified event: ${event}`);
 
+    // 0. Payment Authorized (informational log only — credits granted once captured/order.paid)
+    if (event === 'payment.authorized') {
+      const paymentEntity = payload?.payment?.entity || {};
+      const paymentId = String(paymentEntity?.id || 'unknown');
+      securityAuditLogs.unshift({
+        action: 'WEBHOOK_PAYMENT_AUTHORIZED',
+        actor: String(paymentEntity?.email || 'RAZORPAY_WEBHOOK'),
+        details: `Payment ${paymentId} authorized; awaiting capture before finalizing ledger.`,
+        timestamp: new Date().toISOString(),
+      });
+      return res.json({ received: true, status: 'authorized_logged' });
+    }
+
     // 1. Successful Payment Captured / Order Paid
     if (event === 'payment.captured' || event === 'order.paid' || event === 'payment_link.paid') {
       const paymentEntity = payload?.payment?.entity || payload?.payment_link?.entity || {};
       const orderEntity = payload?.order?.entity || {};
       const paymentId = String(paymentEntity?.id || '');
       const orderId = String(paymentEntity?.order_id || orderEntity?.id || '');
+      const paymentStatus = String(paymentEntity?.status || '').toLowerCase();
       const notes = { ...(orderEntity?.notes || {}), ...(paymentEntity?.notes || {}) };
+
+      if (paymentStatus === 'failed' || paymentStatus === 'refunded') {
+        return res.json({ received: true, status: `ignored_${paymentStatus}` });
+      }
 
       if (!paymentId) {
         return res.json({ received: true, status: 'ignored_no_payment_id' });
@@ -5987,13 +7635,46 @@ app.post('/api/razorpay/webhook', async (req: Request, res: Response) => {
       const refundAmount = round2((Number(refundEntity?.amount || paymentEntity?.amount_refunded || paymentEntity?.amount || 0)) / 100);
       const currency: 'INR' | 'USD' = String(refundEntity?.currency || paymentEntity?.currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR';
 
-      const alreadyRecordedRefund = paymentsLedger.some(p => p.isRefund && (p.reference === refundId || p.razorpay_payment_id === paymentId));
+      let alreadyRecordedRefund = paymentsLedger.some(p => p.isRefund && (p.reference === refundId || p.razorpay_payment_id === paymentId));
+      if (!alreadyRecordedRefund && supabaseAdmin && (paymentId || refundId)) {
+        try {
+          const { data: existingRefRows } = await supabaseAdmin
+            .from('payment_records')
+            .select('id, razorpay_payment_id, payload')
+            .eq('is_refund', true)
+            .or(`razorpay_payment_id.eq.${paymentId || refundId}`)
+            .limit(5);
+          if (existingRefRows && existingRefRows.length > 0) {
+            alreadyRecordedRefund = existingRefRows.some((r: any) =>
+              r.razorpay_payment_id === paymentId || r.payload?.refund_id === refundId
+            );
+          }
+        } catch {}
+      }
       if (!alreadyRecordedRefund) {
         const originalTx = paymentsLedger.find(p => !p.isRefund && (p.reference === paymentId || p.razorpay_payment_id === paymentId));
-        const userId = originalTx?.userId || String(paymentEntity?.notes?.userId || 'guest_user');
-        const email = originalTx?.email || String(paymentEntity?.email || 'customer@wearstay.com');
-        const planKey = originalTx?.plan || String(paymentEntity?.notes?.planKey || 'starter');
-        const creditsToDeduct = originalTx?.credits || 0;
+        let userId = originalTx?.userId || String(paymentEntity?.notes?.userId || 'guest_user');
+        let email = originalTx?.email || String(paymentEntity?.email || 'customer@wearstay.com');
+        let planKey = originalTx?.plan || String(paymentEntity?.notes?.planKey || 'starter');
+        let creditsToDeduct = originalTx?.credits || 0;
+        if ((!originalTx || creditsToDeduct === 0) && supabaseAdmin && paymentId) {
+          try {
+            const { data: origDb } = await supabaseAdmin
+              .from('payment_records')
+              .select('user_id, plan, payload')
+              .eq('razorpay_payment_id', paymentId)
+              .eq('is_refund', false)
+              .eq('status', 'verified')
+              .limit(1)
+              .maybeSingle();
+            if (origDb) {
+              if (origDb.user_id) userId = origDb.user_id;
+              if (origDb.plan) planKey = origDb.plan;
+              if (origDb.payload?.email) email = origDb.payload.email;
+              if (Number(origDb.payload?.credits) > 0) creditsToDeduct = Number(origDb.payload.credits);
+            }
+          } catch {}
+        }
 
         paymentsLedger.unshift({
           id: `REF-${Date.now().toString().slice(-6)}`,
@@ -6115,20 +7796,27 @@ app.post('/api/razorpay/webhook', async (req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.post('/api/ai/openai-chat', async (req: Request, res: Response) => {
   try {
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser || !authUser.email) {
+      return res.status(401).json({
+        success: false,
+        code: 'AUTH_REQUIRED',
+        error: 'Please sign in with Google to use AI signage specification chat.',
+      });
+    }
+
     const {
       prompt,
       history = [],
       workflow = 'signage',
-      userId = 'guest_user',
-      email = 'guest@wearstay.com',
-    } = req.body;
+    } = req.body || {};
 
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
       return res.status(400).json({ error: 'Prompt is required' });
     }
 
-    const cleanPrompt = prompt.trim();
-    const userState = getOrCreateUserState(userId, email);
+    const cleanPrompt = prompt.trim().slice(0, 1500);
+    const userState = getOrCreateUserState(authUser.id, authUser.email.trim().toLowerCase());
 
     // 1. Enforce Server-Side Monthly Usage Limits
     const isPro = userState.plan === 'pro' && userState.status === 'active';

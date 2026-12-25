@@ -4904,7 +4904,7 @@
         <!-- Pre-Payment Rules Disclosure -->
         <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.22); border-radius:10px; padding:10px 14px; font-size:11.5px; color:#CBD5E1; line-height:1.5;">
           <b style="color:var(--gold);">Before You Pay:</b>
-          Manual-renewal subscription only (you will <b>never</b> be auto-charged). Starter (7d) &amp; Standard (30d) unused credits expire at period end; Pro (30d) rolls over unused credits only if renewed before expiry. SVG/CDR vector export is Coming Soon.
+          Manual-renewal subscription only (you will <b>never</b> be auto-charged). Starter (7d) &amp; Standard (30d) unused credits expire at period end; Pro (30d) rolls over unused credits only if renewed before expiry. Editable Vector SVG is live; native .CDR export is Coming Soon.
         </div>
 
         <!-- Checkout Action Box -->
@@ -5260,6 +5260,15 @@
             Backed by signboard craftsmanship experience since 1980, you can submit your enquiry free with dimensions (mm, cm, m, in, ft) and artwork or your AI design attached. The owner reviews feasibility, materials, GST, delivery/installation, and sends a written quotation. <b>50% advance applies only after you approve the written quote.</b>
           </p>
         </div>
+        <div style="background:rgba(0,242,255,0.05); border:1px solid rgba(0,242,255,0.28); border-radius:8px; padding:12px;">
+          <b style="color:var(--cyan);">6. Ask WearStay Support (English / Hindi / Hinglish)</b>
+          <p style="margin:4px 0 8px 0; color:#CBD5E1; font-size:11.5px;">Get instant factual answers about plans, exports, and custom signage enquiries.</p>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="wsSupportChatInput" class="input-dark" placeholder="e.g. Starter plan me kya milta hai? / SVG export?" style="flex:1; padding:8px 10px; font-size:12px;" onkeydown="if(event.key==='Enter') sendWearStaySupportMessage();" />
+            <button type="button" id="wsSupportChatBtn" class="btn btn-gold" style="padding:8px 14px; font-size:11.5px; white-space:nowrap;" onclick="sendWearStaySupportMessage()">Ask</button>
+          </div>
+          <div id="wsSupportChatReply" style="display:none; margin-top:8px; padding:9px 11px; border-radius:6px; background:rgba(6,17,31,0.9); border:1px solid var(--border-dark); color:#E2E8F0; font-size:11.5px; line-height:1.55;"></div>
+        </div>
       </div>
       <div style="border-top:1px solid var(--border-dark); padding-top:10px; margin-top:8px; text-align:right;">
         <button class="btn btn-outline-dark" style="font-size:11px; padding:6px 16px;" onclick="closeModal('faqModal')">Close</button>
@@ -5509,6 +5518,9 @@
         </button>
         <button type="button" data-admin-tab="plans" onclick="switchAdminTab('plans')" class="admin-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-900 text-slate-300 border border-slate-800 hover:text-white transition cursor-pointer">
           Plans &amp; Export Costs
+        </button>
+        <button type="button" data-admin-tab="manager" onclick="switchAdminTab('manager')" class="admin-tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-900 text-cyan-300 border border-cyan-500/40 hover:text-white transition cursor-pointer">
+          AI Business Manager
         </button>
       </div>
 
@@ -5895,6 +5907,119 @@
           </div>
         </div>
 
+        <!-- TAB 6: AI AUTONOMOUS BUSINESS MANAGER & GROWTH SYSTEM (REAL DATA ONLY) -->
+        <div id="adminTabPanel_manager" class="hidden space-y-4">
+          <!-- Report Controls -->
+          <div class="bg-[#040C16] border border-cyan-500/30 rounded-xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <b class="text-xs sm:text-sm text-cyan-300 block">Daily &amp; Weekly Business Report</b>
+                <small id="bmDataSourceLabel" class="text-[10.5px] text-slate-400">Strictly real captured revenue, separated from failed payments, refunds &amp; API costs.</small>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <select id="bmPeriodSelect" onchange="loadBusinessManagerTab()" class="select-field text-[11px] py-1 px-2">
+                  <option value="daily">Daily (24h)</option>
+                  <option value="weekly">Weekly (7d)</option>
+                </select>
+                <select id="bmLangSelect" onchange="loadBusinessManagerTab()" class="select-field text-[11px] py-1 px-2">
+                  <option value="hinglish">Hinglish / Hindi</option>
+                  <option value="en">English</option>
+                </select>
+                <button type="button" onclick="copyBusinessManagerReport()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 cursor-pointer">Copy</button>
+                <a id="bmWhatsappShareBtn" href="https://wa.me/919211880426" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white no-underline">WhatsApp</a>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                <span class="text-[10px] text-slate-400 block">AI Success Rate</span>
+                <b id="bmStatAiRate" class="text-sm text-cyan-300 block mt-0.5">—</b>
+                <small id="bmStatAiSplit" class="text-[10px] text-slate-500">0 ok / 0 fail</small>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                <span class="text-[10px] text-slate-400 block">Subs Expiry Health</span>
+                <b id="bmStatSubHealth" class="text-sm text-amber-300 block mt-0.5">0 active</b>
+                <small id="bmStatSubSplit" class="text-[10px] text-slate-500">0 expiring · 0 expired</small>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                <span class="text-[10px] text-slate-400 block">Failed / Refunds</span>
+                <b id="bmStatFailedPay" class="text-sm text-rose-300 block mt-0.5">0 failed</b>
+                <small id="bmStatRefunds" class="text-[10px] text-slate-500">0 refunds (₹0)</small>
+              </div>
+              <div class="bg-slate-950 border border-emerald-500/30 rounded-lg p-2.5">
+                <span class="text-[10px] text-emerald-300 block">Period Net Profit/Loss</span>
+                <b id="bmStatNetProfit" class="text-sm text-emerald-400 block mt-0.5">₹0</b>
+                <small id="bmStatCaptured" class="text-[10px] text-slate-500">Captured: ₹0</small>
+              </div>
+            </div>
+
+            <pre id="bmFormattedReportBox" class="m-0 bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-[11px] text-slate-200 whitespace-pre-wrap font-mono max-h-48 overflow-y-auto">Loading real business report...</pre>
+          </div>
+
+          <!-- Autonomous Health Scanner & Real Integration Status -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div class="bg-[#040C16] border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <b class="text-xs text-white">Autonomous Health &amp; Root-Cause Checks</b>
+                <span id="bmOverallHealthBadge" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-300">Checking</span>
+              </div>
+              <div id="bmHealthChecksList" class="space-y-1.5 text-[11px] text-slate-400">Loading diagnostics...</div>
+            </div>
+
+            <div class="bg-[#040C16] border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <b class="text-xs text-white block">Integration Status (Honest — Connected vs Missing)</b>
+              <div id="bmIntegrationsList" class="space-y-1.5 text-[11px] text-slate-400 max-h-56 overflow-y-auto">Loading integrations...</div>
+            </div>
+          </div>
+
+          <!-- Priority Recommendations & Growth Roadmap -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div class="bg-[#040C16] border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <b class="text-xs text-amber-300 block">Recommended Priority Actions</b>
+              <div id="bmRecommendationsList" class="space-y-1.5 text-[11px] text-slate-300">Loading actions...</div>
+            </div>
+            <div class="bg-[#040C16] border border-slate-800 rounded-xl p-3.5 space-y-2">
+              <b class="text-xs text-white block">Growth Roadmap &amp; Tracking</b>
+              <div id="bmRoadmapList" class="space-y-1.5 text-[11px] text-slate-300 max-h-56 overflow-y-auto">Loading roadmap...</div>
+            </div>
+          </div>
+
+          <!-- Signage Leads Follow-Up Queue (Owner Click-to-Send WhatsApp) -->
+          <div class="bg-[#040C16] border border-slate-800 rounded-xl p-3.5 space-y-2">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <b class="text-xs text-white">Leads &amp; Quotation Follow-Up Queue (Owner Click-to-Send)</b>
+              <span class="text-[10px] text-slate-400">Zero automated spam — click to review &amp; send on WhatsApp</span>
+            </div>
+            <div id="bmLeadsList" class="space-y-1.5 text-[11px] text-slate-300 max-h-52 overflow-y-auto">Loading leads...</div>
+          </div>
+
+          <!-- Approval-Gated Marketing & SEO Draft Generator -->
+          <div class="bg-[#040C16] border border-amber-500/30 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <b class="text-xs text-amber-300 block">Marketing, SEO &amp; Follow-Up Draft Generator</b>
+                <small class="text-[10px] text-slate-400">Generates DRAFTS ONLY for owner review. Never posts or spends ad budget automatically.</small>
+              </div>
+              <button type="button" id="bmGenContentBtn" onclick="generateBusinessManagerContent()" class="btn btn-gold text-[11px] px-3 py-1.5">Generate Draft</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <select id="bmContentType" class="select-field text-[11px] py-1.5 px-2">
+                <option value="social_post">Social Media Post Draft</option>
+                <option value="seo_brief">SEO Content Brief</option>
+                <option value="quote_followup">Quotation Follow-Up Message</option>
+              </select>
+              <select id="bmContentLang" class="select-field text-[11px] py-1.5 px-2">
+                <option value="hinglish">Hinglish</option>
+                <option value="en">English</option>
+                <option value="hi">Hindi</option>
+              </select>
+              <input type="text" id="bmContentTopic" class="input-field text-[11px] py-1.5 px-2" value="3D LED Acrylic Signboard & AI Design Studio" placeholder="Topic..." />
+            </div>
+            <div id="bmContentWarning" class="hidden text-[10.5px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-1.5"></div>
+            <textarea id="bmContentOutput" rows="5" readonly class="input-field w-full text-[11px] font-mono p-2.5" placeholder="Click 'Generate Draft' to prepare owner-approved marketing or SEO copy..."></textarea>
+          </div>
+        </div>
+
       </div>
     </div>
   </div>
@@ -5912,11 +6037,12 @@
 
       <div style="display:flex; flex-direction:column; gap:12px; font-size:12px;">
         <p style="color:#94A3B8; margin:0; line-height:1.5;">
-          Enter your <b>Order ID</b> (e.g. <code>DH-MFG-12345</code>) or your registered <b>Contact / WhatsApp Number</b> to check production and dispatch status.
+          Enter your exact <b>Order ID</b> (e.g. <code>DH-MFG-12345</code>) and the last 6 digits of your registered phone number (or sign in with the ordering Google account) to check status securely.
         </p>
 
-        <div style="display:flex; gap:8px;">
-          <input type="text" id="orderTrackInput" class="input-dark" placeholder="Enter Order # or Phone Number" style="flex:1; padding:9px 12px; font-size:12px;" onkeydown="if(event.key==='Enter') trackCustomerOrder();" />
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input type="text" id="orderTrackInput" class="input-dark" placeholder="Order ID (e.g. DH-MFG-12345)" style="flex:1; min-width:150px; padding:9px 12px; font-size:12px;" onkeydown="if(event.key==='Enter') trackCustomerOrder();" />
+          <input type="text" id="orderTrackPhoneInput" class="input-dark" placeholder="Registered phone (last 6+ digits)" style="flex:1; min-width:150px; padding:9px 12px; font-size:12px;" onkeydown="if(event.key==='Enter') trackCustomerOrder();" />
           <button class="btn btn-gold" style="padding:9px 16px; font-size:12px; font-weight:bold; white-space:nowrap;" onclick="trackCustomerOrder()">
             Track Order
           </button>
@@ -6142,17 +6268,27 @@
 
     async function trackCustomerOrder() {
       const inputEl = $('orderTrackInput');
+      const phoneEl = $('orderTrackPhoneInput');
       const query = inputEl ? inputEl.value.trim() : '';
+      const phone = phoneEl ? phoneEl.value.replace(/\D/g, '') : '';
       const resultDiv = $('orderTrackResult');
       if (!query) {
-        toast('⚠️ Please enter an Order ID or Phone Number');
+        toast('⚠️ Please enter your Order ID');
         return;
       }
       if (resultDiv) {
         resultDiv.innerHTML = '<div style="color:var(--cyan); padding:8px 0;">🔍 Searching order database...</div>';
       }
       try {
-        const res = await fetch(`/api/advertising-order/${encodeURIComponent(query)}`);
+        const headers = window.supabaseToken ? { 'Authorization': `Bearer ${window.supabaseToken}` } : {};
+        const qs = phone ? `?phone=${encodeURIComponent(phone)}` : '';
+        const res = await fetch(`/api/advertising-order/${encodeURIComponent(query)}${qs}`, { headers });
+        if (res.status === 401) {
+          if (resultDiv) {
+            resultDiv.innerHTML = '<div style="color:#FDE68A; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); border-radius:8px; padding:10px 12px; margin-top:8px; font-size:11.5px;">🔒 For customer privacy, enter the last 6 digits of your registered phone number or sign in with the Google account used for this order.</div>';
+          }
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           if (data && data.order) {
@@ -8279,7 +8415,7 @@
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<svg xmlns="http://www.w3.org/2000/svg" width="${svgW}${svgUnit}" height="${svgH}${svgUnit}" viewBox="0 0 ${vbW} ${vbH}">`,
         `  <title>WearStay Editable Vector Export</title>`,
-        `  <desc>Generated by WearStay AI Design Studio — Traced Editable Vector Paths + Editable Text Layers (CorelDRAW / Illustrator Compatible)</desc>`,
+        `  <desc>Generated by WearStay AI Design Studio — Original size: ${fmtNum(dimW)} × ${fmtNum(dimH)} ${escapeXmlText(dimUnit)} (SVG ${svgW}${svgUnit} × ${svgH}${svgUnit}) — Traced Editable Vector Paths + Editable Text Layers (CorelDRAW / Illustrator Compatible)</desc>`,
         `  <defs>`,
         `    <filter id="wsTextShadow" x="-20%" y="-20%" width="140%" height="140%">`,
         `      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.65"/>`,
@@ -8512,16 +8648,61 @@
           }
 
           const orientation = ptW >= ptH ? 'landscape' : 'portrait';
+          const finalPtW = Math.max(72, ptW);
+          const finalPtH = Math.max(72, ptH);
           const pdf = new jsPDF({
             orientation,
             unit: 'pt',
-            format: [Math.max(72, ptW), Math.max(72, ptH)],
+            format: [finalPtW, finalPtH],
             compress: true,
           });
-          const outCanvas = renderCompositePreviewCanvas(3, false);
-          const dataUrl = outCanvas.toDataURL('image/png');
+          pdf.setProperties({
+            title: projTitle,
+            subject: `WearStay Print-Ready Export (${dimW} x ${dimH} ${dimU})`,
+            keywords: `wearstay, ${dimW}x${dimH}${dimU}, print-ready`,
+            creator: 'WearStay AI Design Studio',
+          });
+
+          const textLayers = Array.isArray(window.wsPreviewState.textLayers) ? window.wsPreviewState.textLayers : [];
+          const isLatinOnly = (s) => /^[\x20-\x7E\u00A0-\u024F\s]*$/.test(String(s || ''));
+          const vectorTextLayers = textLayers.filter(t => t && String(t.text || '').trim() && isLatinOnly(t.text));
+          const nonLatinLayers = textLayers.filter(t => t && String(t.text || '').trim() && !isLatinOnly(t.text));
+
+          // Render base image + any non-Latin text (Hindi/Arabic/CJK) cleanly onto canvas to avoid garbled PDF font glyphs;
+          // emit Latin touch text layers as genuine selectable vector PDF text on top.
+          const savedLayers = window.wsPreviewState.textLayers;
+          if (vectorTextLayers.length > 0) {
+            window.wsPreviewState.textLayers = nonLatinLayers;
+          }
+          let dataUrl = '';
+          try {
+            const outCanvas = renderCompositePreviewCanvas(3, false);
+            dataUrl = outCanvas.toDataURL('image/png');
+          } finally {
+            window.wsPreviewState.textLayers = savedLayers;
+          }
           if (!dataUrl || !dataUrl.startsWith('data:image/png')) throw new Error('PDF raster render failed.');
-          pdf.addImage(dataUrl, 'PNG', 0, 0, Math.max(72, ptW), Math.max(72, ptH), undefined, 'FAST');
+          pdf.addImage(dataUrl, 'PNG', 0, 0, finalPtW, finalPtH, undefined, 'FAST');
+
+          for (const t of vectorTextLayers) {
+            const tx = (Number(t.xPct ?? 50) / 100) * finalPtW;
+            const ty = (Number(t.yPct ?? 50) / 100) * finalPtH;
+            const fontSizePt = Math.max(8, (Number(t.sizePct ?? 6) / 100) * finalPtW);
+            const hex = String(t.color || '#FFFFFF').replace('#', '');
+            const r = parseInt(hex.slice(0, 2), 16) || 255;
+            const g = parseInt(hex.slice(2, 4), 16) || 255;
+            const b = parseInt(hex.slice(4, 6), 16) || 255;
+            pdf.setFont('helvetica', t.bold ? 'bold' : 'normal');
+            pdf.setFontSize(fontSizePt);
+            pdf.setTextColor(r, g, b);
+            const rot = Number(t.rotation || 0);
+            pdf.text(String(t.text || ''), tx, ty, {
+              align: 'center',
+              baseline: 'middle',
+              angle: rot ? -rot : 0,
+            });
+          }
+
           pdf.save(`${projTitle}-300dpi-print.pdf`);
         } else if (spec.format === 'svg') {
           const svgMarkup = traceCompositeToEditableSvg(baseImgEl, window.wsPreviewState.textLayers || [], dimW, dimH, dimU);
@@ -10387,7 +10568,7 @@
     }
 
     function switchAdminTab(tabName) {
-      const panels = ['overview', 'ai', 'enquiries', 'payments', 'plans'];
+      const panels = ['overview', 'ai', 'enquiries', 'payments', 'plans', 'manager'];
       panels.forEach(t => {
         const panel = $(`adminTabPanel_${t}`);
         if (panel) panel.classList.toggle('hidden', t !== tabName);
@@ -10402,15 +10583,188 @@
       });
       if (tabName === 'ai') loadAdminAiControls();
       if (tabName === 'enquiries') fetchAdminOrders();
+      if (tabName === 'manager') loadBusinessManagerTab();
     }
     window.switchAdminTab = switchAdminTab;
+
+    async function loadBusinessManagerTab() {
+      if (!window.supabaseToken) return;
+      const period = $('bmPeriodSelect') ? $('bmPeriodSelect').value : 'daily';
+      const lang = $('bmLangSelect') ? $('bmLangSelect').value : 'hinglish';
+      const headers = getAdminAuthHeaders();
+      const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+      try {
+        const [repRes, diagRes, roadRes, leadsRes] = await Promise.all([
+          fetch(`/api/admin/business-manager/report?period=${encodeURIComponent(period)}&lang=${encodeURIComponent(lang)}`, { headers, cache: 'no-store' }),
+          fetch('/api/admin/business-manager/diagnostics', { headers, cache: 'no-store' }),
+          fetch('/api/admin/business-manager/roadmap', { headers, cache: 'no-store' }),
+          fetch('/api/admin/business-manager/leads', { headers, cache: 'no-store' }),
+        ]);
+
+        if (repRes.ok) {
+          const rep = await repRes.json();
+          const m = rep.metrics || {};
+          if ($('bmDataSourceLabel')) {
+            $('bmDataSourceLabel').textContent = `Source: ${rep.dataSource === 'supabase_and_memory' ? 'Live Supabase + Server' : 'Memory Only (Supabase key missing)'} · ${new Date(rep.generatedAt).toLocaleTimeString()}`;
+          }
+          if ($('bmStatAiRate')) $('bmStatAiRate').textContent = m.aiSuccessRatePct === null || m.aiSuccessRatePct === undefined ? 'No calls' : `${m.aiSuccessRatePct}%`;
+          if ($('bmStatAiSplit')) $('bmStatAiSplit').textContent = `${m.aiSucceeded || 0} ok / ${m.aiFailed || 0} fail / ${m.aiBlocked || 0} blk`;
+          if ($('bmStatSubHealth')) $('bmStatSubHealth').textContent = `${m.activeSubscribers || 0} active`;
+          if ($('bmStatSubSplit')) $('bmStatSubSplit').textContent = `${m.expiringSoonSubscribers || 0} <=3d · ${m.expiredSubscribers || 0} expired`;
+          if ($('bmStatFailedPay')) $('bmStatFailedPay').textContent = `${m.failedPaymentsCount || 0} failed`;
+          if ($('bmStatRefunds')) $('bmStatRefunds').textContent = `${m.refundsCount || 0} refunds (${formatInr(m.refundsInr || 0)})`;
+          if ($('bmStatNetProfit')) {
+            const np = Number(m.netProfitInr || 0);
+            $('bmStatNetProfit').textContent = `${np < 0 ? '-' : ''}${formatInr(Math.abs(np))}`;
+            $('bmStatNetProfit').className = np >= 0 ? 'text-sm text-emerald-400 block mt-0.5' : 'text-sm text-rose-400 block mt-0.5';
+          }
+          if ($('bmStatCaptured')) $('bmStatCaptured').textContent = `Captured: ${formatInr(m.capturedRevenueInr || 0)}`;
+          if ($('bmFormattedReportBox')) $('bmFormattedReportBox').textContent = rep.formattedReportText || '';
+          if ($('bmWhatsappShareBtn') && rep.whatsappSelfShareUrl) $('bmWhatsappShareBtn').href = rep.whatsappSelfShareUrl;
+
+          if ($('bmRecommendationsList')) {
+            const recs = rep.recommendations || [];
+            $('bmRecommendationsList').innerHTML = recs.map(r => {
+              const badgeCls = r.priority === 'high' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : (r.priority === 'medium' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40');
+              return `<div class="bg-slate-950 border border-slate-800 rounded-lg p-2">
+                <div class="flex items-center justify-between gap-2"><b class="text-white">${esc(r.title)}</b><span class="text-[9.5px] uppercase px-1.5 py-0.5 rounded border ${badgeCls}">${esc(r.priority)}</span></div>
+                <div class="text-[10.5px] text-slate-400 mt-0.5">${esc(r.action)}${r.approvalNeeded ? ' <span class="text-amber-300 font-semibold">(Owner approval required)</span>' : ''}</div>
+              </div>`;
+            }).join('') || '<div class="text-slate-500">No priority alerts.</div>';
+          }
+        }
+
+        if (diagRes.ok) {
+          const diag = await diagRes.json();
+          if ($('bmOverallHealthBadge')) {
+            const oh = diag.overallHealth || 'degraded';
+            $('bmOverallHealthBadge').textContent = oh.replace('_', ' ');
+            $('bmOverallHealthBadge').className = oh === 'healthy'
+              ? 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+              : (oh === 'action_required'
+                ? 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                : 'text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40');
+          }
+          if ($('bmHealthChecksList')) {
+            $('bmHealthChecksList').innerHTML = (diag.checks || []).map(c => {
+              const dot = c.severity === 'ok' ? 'text-emerald-400' : (c.severity === 'critical' ? 'text-rose-400' : 'text-amber-300');
+              return `<div class="bg-slate-950 border border-slate-800 rounded-lg p-2"><b class="${dot}">● ${esc(c.area)}:</b> <span class="text-slate-200">${esc(c.finding)}</span><div class="text-[10px] text-slate-400 mt-0.5">Fix: ${esc(c.safeFix)}</div></div>`;
+            }).join('');
+          }
+          if ($('bmIntegrationsList')) {
+            $('bmIntegrationsList').innerHTML = (diag.integrations || []).map(it => {
+              const badge = it.status === 'connected' ? 'bg-emerald-500/20 text-emerald-300' : (it.status === 'attention_needed' ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-400');
+              return `<div class="bg-slate-950 border border-slate-800 rounded-lg p-2 flex items-start justify-between gap-2"><div><b class="text-slate-200">${esc(it.name)}</b><div class="text-[10px] text-slate-400">${esc(it.detail)}</div></div><span class="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${badge}">${esc(it.status.replace('_', ' '))}</span></div>`;
+            }).join('');
+          }
+        }
+
+        if (roadRes.ok) {
+          const road = await roadRes.json();
+          if ($('bmRoadmapList')) {
+            $('bmRoadmapList').innerHTML = (road.items || []).map(item => {
+              const cls = item.status === 'done' || item.status === 'active' ? 'text-emerald-300' : (item.status === 'needs_key_fix' || item.status === 'needs_env_check' ? 'text-amber-300' : 'text-slate-400');
+              return `<div class="bg-slate-950 border border-slate-800 rounded-lg p-2"><div class="flex items-center justify-between gap-2"><b class="text-white">${esc(item.title)}</b><span class="text-[9.5px] uppercase font-bold ${cls}">${esc(item.status.replace(/_/g, ' '))}</span></div><div class="text-[10px] text-slate-400 mt-0.5">${esc(item.phase)} · ${esc(item.evidence)}</div></div>`;
+            }).join('');
+          }
+        }
+
+        if (leadsRes.ok) {
+          const lData = await leadsRes.json();
+          if ($('bmLeadsList')) {
+            const leads = lData.leads || [];
+            $('bmLeadsList').innerHTML = leads.length === 0
+              ? '<div class="text-slate-500 py-2">No signage enquiries found yet.</div>'
+              : leads.map(l => `<div class="bg-slate-950 border border-slate-800 rounded-lg p-2 flex items-center justify-between gap-2 flex-wrap">
+                  <div><b class="text-white">#${esc(l.orderId)} · ${esc(l.name)}</b> <span class="text-cyan-300">(${esc(l.category)} · ${esc(l.size)})</span><div class="text-[10px] text-slate-400">Status: ${esc(l.status)} · Est: ₹${Number(l.estimate || 0).toLocaleString('en-IN')}</div></div>
+                  ${l.whatsappFollowUpDraftUrl ? `<a href="${esc(l.whatsappFollowUpDraftUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-bold no-underline">Draft WhatsApp</a>` : ''}
+                </div>`).join('');
+          }
+        }
+      } catch (err) {
+        console.warn('Business Manager load error:', err);
+        toast('Could not load Business Manager data.');
+      }
+    }
+    window.loadBusinessManagerTab = loadBusinessManagerTab;
+
+    function copyBusinessManagerReport() {
+      const text = $('bmFormattedReportBox') ? $('bmFormattedReportBox').textContent : '';
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => toast('✓ Business report copied!')).catch(() => toast('Copy failed — select text manually.'));
+      } else {
+        toast('Select and copy the report text manually.');
+      }
+    }
+    window.copyBusinessManagerReport = copyBusinessManagerReport;
+
+    async function generateBusinessManagerContent() {
+      const btn = $('bmGenContentBtn');
+      const out = $('bmContentOutput');
+      const warn = $('bmContentWarning');
+      if (btn) btn.disabled = true;
+      if (out) out.value = 'Preparing owner-review draft...';
+      if (warn) { warn.classList.add('hidden'); warn.textContent = ''; }
+      try {
+        const res = await fetch('/api/admin/business-manager/generate-content', {
+          method: 'POST',
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({
+            type: $('bmContentType') ? $('bmContentType').value : 'social_post',
+            language: $('bmContentLang') ? $('bmContentLang').value : 'hinglish',
+            topic: $('bmContentTopic') ? $('bmContentTopic').value.trim() : '',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to generate draft');
+        if (out) out.value = data.draft || '';
+        if (data.warning && warn) {
+          warn.textContent = data.warning;
+          warn.classList.remove('hidden');
+        }
+        toast('✓ Draft ready (owner approval required before publishing).');
+      } catch (err) {
+        if (out) out.value = '';
+        toast(err.message || 'Could not generate draft');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    window.generateBusinessManagerContent = generateBusinessManagerContent;
+
+    async function sendWearStaySupportMessage() {
+      const inp = $('wsSupportChatInput');
+      const btn = $('wsSupportChatBtn');
+      const box = $('wsSupportChatReply');
+      const msg = inp ? inp.value.trim() : '';
+      if (!msg) return;
+      if (btn) btn.disabled = true;
+      if (box) { box.style.display = 'block'; box.textContent = 'Checking verified WearStay info...'; }
+      try {
+        const res = await fetch('/api/support/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg, language: window.currentWearStayLang || 'en' }),
+        });
+        const data = await res.json();
+        if (box) box.textContent = data.reply || data.error || 'Please WhatsApp +91 9211880426 for help.';
+      } catch {
+        if (box) box.textContent = 'Unable to connect right now. Please WhatsApp +91 9211880426 or email ledsignadil@gmail.com.';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+    window.sendWearStaySupportMessage = sendWearStaySupportMessage;
 
     async function refreshAllAdminPanels() {
       toast('Refreshing live owner data...');
       await Promise.all([
         loadAdminData(),
         loadAdminAiControls(),
-        fetchAdminOrders()
+        fetchAdminOrders(),
+        loadBusinessManagerTab()
       ]);
       toast('✓ Owner console synced with live backend.');
     }
@@ -12482,6 +12836,9 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
       }
 
       try {
+        const clientRequestId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `ws_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
         const res = await fetch('/api/ai/generate-image', {
           method: 'POST',
           headers: {
@@ -12495,6 +12852,7 @@ Fabrication Ready. For direct confirmation, send this spec sheet to WhatsApp.`;
             language: window.currentWearStayLang || 'en',
             imageBase64: attachedDataUrl || undefined,
             mimeType: attachedFile ? attachedFile.type : undefined,
+            clientRequestId,
           }),
         });
 
